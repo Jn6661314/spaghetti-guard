@@ -1,0 +1,11 @@
+# 本地云服务标记文件（部署时自动生成，含应用 ID）
+*.genie
+
+# WorkBuddy 工作区数据
+.workbuddy/
+
+# 编辑器 / 系统杂项
+.DS_Store
+Thumbs.db
+*.log
+node_modules/

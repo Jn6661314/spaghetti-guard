@@ -1,0 +1,715 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>炒面守望者 · 3D 打印失败检测云</title>
+<script src="https://cdn.jsdelivr.net/npm/@tencent-ai/workbuddy-cloud-sdk@dev/lib/index.global.js"></script>
+<style>
+  :root{
+    --bg:#0b1020; --bg2:#111a30; --card:#151f38; --card2:#1b2846;
+    --line:#26324f; --txt:#e8eefc; --muted:#93a1c4; --dim:#63719a;
+    --acc:#5b8def; --acc2:#7c5cff; --ok:#2ecc8f; --warn:#ffb43a; --bad:#ff5470;
+    --shadow:0 8px 30px rgba(0,0,0,.35);
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;
+    background:radial-gradient(1200px 600px at 15% -10%,#1b2a52 0%,transparent 55%),
+               radial-gradient(900px 500px at 100% 0%,#2a1c4d 0%,transparent 50%),var(--bg);
+    color:var(--txt);min-height:100vh;line-height:1.6;padding-bottom:60px}
+  .wrap{max-width:1180px;margin:0 auto;padding:0 20px}
+  header{display:flex;align-items:center;justify-content:space-between;gap:16px;
+    padding:26px 0 18px;flex-wrap:wrap}
+  .brand{display:flex;align-items:center;gap:14px}
+  .logo{width:46px;height:46px;border-radius:13px;display:grid;place-items:center;font-size:24px;
+    background:linear-gradient(135deg,var(--acc),var(--acc2));box-shadow:0 6px 18px rgba(91,141,239,.4)}
+  .brand h1{font-size:20px;font-weight:700;letter-spacing:.3px}
+  .brand p{font-size:12.5px;color:var(--muted)}
+  .status{display:flex;align-items:center;gap:9px;font-size:13px;color:var(--muted);
+    background:var(--card);border:1px solid var(--line);padding:9px 14px;border-radius:999px}
+  .dot{width:9px;height:9px;border-radius:50%;background:var(--dim);box-shadow:0 0 0 3px rgba(99,113,154,.18)}
+  .dot.on{background:var(--ok);box-shadow:0 0 0 3px rgba(46,204,143,.2)}
+  .dot.err{background:var(--bad);box-shadow:0 0 0 3px rgba(255,84,112,.2)}
+
+  .tabs{display:flex;gap:6px;margin-bottom:22px;background:var(--card);
+    border:1px solid var(--line);border-radius:14px;padding:6px;overflow-x:auto}
+  .tab{flex:1;min-width:110px;text-align:center;padding:10px 12px;border-radius:10px;cursor:pointer;
+    font-size:14px;font-weight:600;color:var(--muted);white-space:nowrap;transition:.18s;border:none;background:transparent}
+  .tab:hover{color:var(--txt);background:var(--card2)}
+  .tab.active{color:#fff;background:linear-gradient(135deg,var(--acc),var(--acc2));box-shadow:0 4px 14px rgba(91,141,239,.35)}
+  .panel{display:none;animation:fade .25s ease}
+  .panel.active{display:block}
+  @keyframes fade{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+
+  .grid{display:grid;grid-template-columns:1.15fr .85fr;gap:20px}
+  @media(max-width:900px){.grid{grid-template-columns:1fr}}
+  .card{background:linear-gradient(180deg,var(--card),var(--bg2));border:1px solid var(--line);
+    border-radius:16px;padding:22px;box-shadow:var(--shadow)}
+  .card h2{font-size:15px;font-weight:700;margin-bottom:4px;display:flex;align-items:center;gap:8px}
+  .card .sub{font-size:12.5px;color:var(--muted);margin-bottom:18px}
+  label{display:block;font-size:12.5px;color:var(--muted);margin:14px 0 6px;font-weight:600}
+  input[type=text],input[type=password],input[type=number],select,textarea{
+    width:100%;background:var(--bg);border:1px solid var(--line);color:var(--txt);
+    padding:11px 13px;border-radius:10px;font-size:14px;font-family:inherit;outline:none;transition:.18s}
+  input:focus,select:focus,textarea:focus{border-color:var(--acc);box-shadow:0 0 0 3px rgba(91,141,239,.15)}
+  input::placeholder,textarea::placeholder{color:var(--dim)}
+  .row{display:flex;gap:12px;align-items:center}
+  .row>*{flex:1}
+  .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;
+    padding:12px 18px;border-radius:10px;border:none;cursor:pointer;font-size:14px;font-weight:700;
+    font-family:inherit;transition:.18s;white-space:nowrap}
+  .btn:disabled{opacity:.5;cursor:not-allowed}
+  .btn.primary{color:#fff;background:linear-gradient(135deg,var(--acc),var(--acc2));box-shadow:0 5px 16px rgba(91,141,239,.35)}
+  .btn.primary:hover:not(:disabled){transform:translateY(-1px);box-shadow:0 8px 22px rgba(91,141,239,.5)}
+  .btn.ghost{color:var(--txt);background:var(--card2);border:1px solid var(--line)}
+  .btn.ghost:hover{background:#233152}
+  .btn.danger{color:#fff;background:var(--bad)}
+  .btn.sm{padding:8px 12px;font-size:12.5px}
+
+  .drop{border:2px dashed var(--line);border-radius:14px;padding:34px 20px;text-align:center;
+    cursor:pointer;transition:.18s;background:rgba(91,141,239,.04)}
+  .drop:hover,.drop.drag{border-color:var(--acc);background:rgba(91,141,239,.1)}
+  .drop .ic{font-size:38px;margin-bottom:8px}
+  .drop b{font-size:14px}
+  .drop span{display:block;color:var(--muted);font-size:12.5px;margin-top:4px}
+  .preview{margin-top:14px;border-radius:12px;overflow:hidden;border:1px solid var(--line);display:none;position:relative}
+  .preview img{width:100%;display:block;max-height:340px;object-fit:contain;background:#000}
+  .preview .clear{position:absolute;top:8px;right:8px;background:rgba(0,0,0,.6);border:none;color:#fff;
+    width:28px;height:28px;border-radius:50%;cursor:pointer;font-size:16px}
+
+  .switch{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--muted);cursor:pointer;margin:12px 0}
+  .switch input{display:none}
+  .track{width:42px;height:24px;border-radius:999px;background:var(--line);position:relative;transition:.2s;flex:none}
+  .track:after{content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;
+    background:#fff;transition:.2s}
+  .switch input:checked+.track{background:var(--acc)}
+  .switch input:checked+.track:after{transform:translateX(18px)}
+
+  .result{border-radius:14px;padding:18px;border:1px solid var(--line);background:var(--bg);min-height:120px}
+  .result.idle{display:grid;place-items:center;color:var(--dim);text-align:center}
+  .result .verdict{font-size:22px;font-weight:800;display:flex;align-items:center;gap:10px;margin-bottom:6px}
+  .verdict.ok{color:var(--ok)} .verdict.warn{color:var(--warn)} .verdict.bad{color:var(--bad)}
+  .bar{height:8px;border-radius:99px;background:var(--line);overflow:hidden;margin:10px 0}
+  .bar>i{display:block;height:100%;border-radius:99px;transition:width .5s}
+  .meta{display:flex;justify-content:space-between;font-size:12px;color:var(--muted);margin-top:2px}
+  .desc{font-size:13.5px;color:var(--txt);margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
+  .tag{display:inline-block;font-size:11px;padding:3px 9px;border-radius:99px;background:var(--card2);
+    color:var(--muted);margin:4px 6px 0 0;border:1px solid var(--line)}
+
+  .notice{font-size:12px;padding:10px 13px;border-radius:10px;line-height:1.6;margin-top:12px}
+  .notice.info{background:rgba(91,141,239,.1);border:1px solid rgba(91,141,239,.3);color:#bcd2ff}
+  .notice.warn{background:rgba(255,180,58,.1);border:1px solid rgba(255,180,58,.3);color:#ffd591}
+
+  .brand-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:12px;margin-top:8px}
+  @media(max-width:700px){.brand-grid{grid-template-columns:1fr}}
+  .brand-card{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:14px;cursor:pointer;transition:.18s}
+  .brand-card:hover{border-color:var(--acc)}
+  .brand-card.sel{border-color:var(--acc);background:rgba(91,141,239,.08)}
+  .brand-card .n{font-weight:700;font-size:14px;display:flex;align-items:center;gap:8px}
+  .brand-card .t{font-size:11.5px;color:var(--muted);margin-top:6px;line-height:1.55}
+  .brand-card code{font-size:11px;color:#9fc0ff;word-break:break-all}
+
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th,td{text-align:left;padding:11px 10px;border-bottom:1px solid var(--line)}
+  th{color:var(--muted);font-size:11.5px;font-weight:600;text-transform:uppercase;letter-spacing:.4px}
+  .pill{font-size:11px;padding:3px 9px;border-radius:99px;font-weight:700}
+  .pill.ok{background:rgba(46,204,143,.15);color:var(--ok)}
+  .pill.warn{background:rgba(255,180,58,.15);color:var(--warn)}
+  .pill.bad{background:rgba(255,84,112,.15);color:var(--bad)}
+  .empty{text-align:center;color:var(--dim);padding:40px 10px;font-size:13px}
+
+  .toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%) translateY(100px);
+    background:var(--card2);border:1px solid var(--line);color:var(--txt);padding:13px 20px;
+    border-radius:12px;font-size:13.5px;box-shadow:var(--shadow);z-index:99;opacity:0;transition:.28s;max-width:90vw}
+  .toast.show{transform:translateX(-50%) translateY(0);opacity:1}
+
+  .step{display:flex;gap:10px;align-items:flex-start;margin:12px 0;font-size:13px;color:var(--muted)}
+  .step .num{width:22px;height:22px;border-radius:50%;background:var(--card2);border:1px solid var(--line);
+    display:grid;place-items:center;font-size:11px;font-weight:700;color:var(--acc);flex:none}
+  details{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 14px;margin-top:8px;font-size:12.5px;color:var(--muted)}
+  summary{cursor:pointer;color:var(--txt);font-weight:600}
+  details p{margin-top:8px;line-height:1.7}
+  .spin{width:15px;height:15px;border:2px solid rgba(255,255,255,.35);border-top-color:#fff;border-radius:50%;animation:sp .7s linear infinite;display:inline-block}
+  @keyframes sp{to{transform:rotate(360deg)}}
+  .counter{font-size:11px;color:var(--dim);margin-top:6px}
+  a{color:#8fb4ff}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="brand">
+      <div class="logo">🍜</div>
+      <div><h1>炒面守望者</h1><p>3D 打印失败（炒面）AI 检测云 · 多模态视觉 + PushPlus 告警</p></div>
+    </div>
+    <div class="status"><span class="dot" id="statusDot"></span><span id="statusText">正在连接云服务…</span></div>
+  </header>
+
+  <div class="tabs">
+    <button class="tab active" data-tab="detect">🔍 图片检测</button>
+    <button class="tab" data-tab="monitor">📹 监控轮询</button>
+    <button class="tab" data-tab="history">📋 检测历史</button>
+    <button class="tab" data-tab="settings">⚙️ 设置</button>
+    <button class="tab" data-tab="guide">📖 接入指南</button>
+  </div>
+
+  <!-- 图片检测 -->
+  <section class="panel active" id="p-detect">
+    <div class="grid">
+      <div class="card">
+        <h2>🖼️ 上传打印画面</h2>
+        <p class="sub">上传摄像头快照或截图，AI 会判断是否存在炒面 / 层移 / 团料等失败迹象。</p>
+        <div class="drop" id="drop">
+          <div class="ic">📷</div>
+          <b>点击选择图片，或拖拽到此处</b>
+          <span>支持 JPG / PNG / WEBP，自动压缩后送检</span>
+        </div>
+        <input type="file" id="file" accept="image/*" hidden>
+        <div class="preview" id="preview"><img id="previewImg" alt="预览"><button class="clear" id="clearImg">×</button></div>
+        <label for="brandSel">打印机品牌（影响检测提示词侧重）</label>
+        <select id="brandSel"></select>
+        <label>模型</label>
+        <select id="modelSel"></select>
+        <div class="row" style="margin-top:16px">
+          <button class="btn primary" id="detectBtn" disabled>🔍 开始检测</button>
+          <button class="btn ghost" id="sampleBtn" style="flex:none">🎬 示例图体验</button>
+        </div>
+        <label class="switch"><input type="checkbox" id="pushChk" checked><span class="track"></span>检测异常时推送</label>
+        <div class="counter" id="sizeHint"></div>
+      </div>
+      <div class="card">
+        <h2>📊 检测结果</h2>
+        <p class="sub">风险等级、置信度与判定说明。</p>
+        <div class="result idle" id="result"><div>等待检测<br><span style="font-size:28px">🫗</span></div></div>
+        <div id="resultExtra"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 监控轮询 -->
+  <section class="panel" id="p-monitor">
+    <div class="grid">
+      <div class="card">
+        <h2>📹 监控画面轮询</h2>
+        <p class="sub">填入摄像头的快照 URL，按间隔自动抓帧送检。适合 MJPEG / snapshot 类视频流。</p>
+        <label for="streamUrl">快照 / 视频流 URL</label>
+        <input type="text" id="streamUrl" placeholder="http://192.168.1.50:8080/?action=snapshot">
+        <div class="row">
+          <div><label for="interval">检测间隔（秒）</label><input type="number" id="interval" value="30" min="5" max="3600"></div>
+          <div><label for="threshold">告警置信度（%）</label><input type="number" id="threshold" value="60" min="10" max="100"></div>
+        </div>
+        <label class="switch"><input type="checkbox" id="streakChk" checked><span class="track"></span>连续 N 帧异常才告警（抑制误报）</label>
+        <div class="row" style="align-items:flex-end">
+          <div><label for="streak">连续帧数</label><input type="number" id="streak" value="3" min="1" max="20"></div>
+          <button class="btn ghost sm" id="testStreamBtn">🧪 测试取流</button>
+        </div>
+        <div class="row" style="margin-top:16px">
+          <button class="btn primary" id="monitorBtn">▶ 启动监控</button>
+          <button class="btn ghost" id="monitorStop" disabled>⏹ 停止</button>
+        </div>
+        <div class="notice info" id="streamPreviewBox" style="display:none">
+          <div style="font-weight:700;margin-bottom:6px">当前帧预览</div>
+          <img id="streamPreview" style="width:100%;border-radius:8px;display:block" alt="监控预览">
+        </div>
+      </div>
+      <div class="card">
+        <h2>📈 监控状态</h2>
+        <p class="sub">实时日志与最近判定。</p>
+        <div class="result" id="monResult"><div style="color:var(--dim);text-align:center">监控未启动</div></div>
+        <div id="monLog" style="margin-top:14px;font-size:12px;color:var(--muted);max-height:220px;overflow:auto;font-family:monospace"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 历史 -->
+  <section class="panel" id="p-history">
+    <div class="card">
+      <h2>📋 检测历史</h2>
+      <p class="sub">保存在云端的检测记录（按设备标识筛选），点击刷新获取最新。</p>
+      <div class="row" style="margin-bottom:14px">
+        <input type="text" id="deviceFilter" placeholder="设备标识（留空=全部）">
+        <button class="btn ghost" id="refreshHistory" style="flex:none">🔄 刷新</button>
+      </div>
+      <div style="overflow-x:auto">
+        <table><thead><tr><th>时间</th><th>设备</th><th>品牌</th><th>结果</th><th>风险</th><th>来源</th></tr></thead>
+        <tbody id="historyBody"><tr><td colspan="6" class="empty">暂无记录</td></tr></tbody></table>
+      </div>
+    </div>
+  </section>
+
+  <!-- 设置 -->
+  <section class="panel" id="p-settings">
+    <div class="grid">
+      <div class="card">
+        <h2>🔔 PushPlus 通知</h2>
+        <p class="sub">token 只保存在本浏览器（localStorage），不会上传到服务器或写死在代码里。</p>
+        <label for="ppToken">PushPlus Token</label>
+        <input type="password" id="ppToken" placeholder="在 pushplus.plus 登录后复制 token">
+        <label for="ppTopic">群组编码（可选，用于一对多推送）</label>
+        <input type="text" id="ppTopic" placeholder="留空则发给 token 本人">
+        <div class="row" style="margin-top:16px">
+          <button class="btn primary" id="savePush" style="flex:none">💾 保存设置</button>
+          <button class="btn ghost" id="testPush" style="flex:none">🧪 发送测试推送</button>
+        </div>
+        <div class="notice info">检测判定为「疑似炒面」或「确认炒面」时，会自动把结果和画面时间推送到你绑定的微信 / 钉钉 / 飞书等渠道。</div>
+      </div>
+      <div class="card">
+        <h2>🎛️ 检测偏好</h2>
+        <p class="sub">这些设置同样保存在本浏览器。</p>
+        <label for="defBrand">默认品牌</label>
+        <select id="defBrand"></select>
+        <label for="defModel">默认模型</label>
+        <select id="defModel"></select>
+        <label class="switch"><input type="checkbox" id="autoNotify" checked><span class="track"></span>监控模式自动推送</label>
+        <label class="switch"><input type="checkbox" id="saveHistoryChk" checked><span class="track"></span>保存检测记录到云端</label>
+        <div class="notice warn">注意：模型调用为匿名访问，会消耗应用所有者的额度。请勿把页面链接公开传播给大量陌生人。</div>
+        <details><summary>隐私说明</summary>
+          <p>图片仅在浏览器内压缩后直接发送给大模型做视觉判断，源图不落盘、不进数据库。数据库只保存时间、品牌、风险分等元数据。PushPlus token 仅存本地。你可随时清除浏览器数据移除全部本地设置。</p>
+        </details>
+      </div>
+    </div>
+  </section>
+
+  <!-- 指南 -->
+  <section class="panel" id="p-guide">
+    <div class="grid">
+      <div class="card">
+        <h2>🔌 各品牌接入预设</h2>
+        <p class="sub">点击卡片自动填入该品牌常见的摄像头快照地址模板，再按实际 IP 修改。</p>
+        <div class="brand-grid" id="brandGrid"></div>
+        <div class="notice warn">品牌官方 AI 检测模型均为闭源、不对外提供权重或 API，本服务通过「摄像头画面 + 通用多模态大模型」实现跨品牌检测。所谓品牌特化体现在取流方式与提示词侧重上。</div>
+      </div>
+      <div class="card">
+        <h2>🚀 三步开始</h2>
+        <div class="step"><span class="num">1</span><div><b>填 PushPlus token</b><br>到「设置」页粘贴 token 并保存，先点「发送测试推送」确认能收到。</div></div>
+        <div class="step"><span class="num">2</span><div><b>选接入方式</b><br>单张图片直接上传到「图片检测」；持续监控到「监控轮询」填入摄像头快照 URL。</div></div>
+        <div class="step"><span class="num">3</span><div><b>启动并验证</b><br>点检测/启动监控，确认结果正常、告警能推送到手机。</div></div>
+        <h2 style="margin-top:22px">📹 视频流怎么接？</h2>
+        <details open><summary>支持的流类型与限制</summary>
+          <p>本页面运行在你浏览器里，能直接读取的是<b>图片快照 URL</b>（如 <code>/?action=snapshot</code>、<code>/snapshot.jpg</code>）和同源/允许 CORS 的 MJPEG 单帧。纯 RTSP 流浏览器无法直接解码，需要摄像头或 NVR 提供 HTTP 快照接口，或先用 ffmpeg / go2rtc 转成 HTTP 快照再填入。</p>
+        </details>
+        <details><summary>拓竹 Bambu Lab</summary>
+          <p>X1/H2 支持 RTSP（端口 322），A1/P1 是 6000 端口私有 JPEG 协议。第三方工具（如 bambu-print-guard）可把画面转为本地 HTTP 快照地址，填入即可。舱内灯需常亮。</p>
+        </details>
+        <details><summary>创想三维 / 纵维立方 / 闪铸</summary>
+          <p>创想 K2/K1 系列 Fluidd 界面通常有 <code>/webcam/?action=snapshot</code>；纵维 Kobra 系列 USB 摄像头是标准 UVC，挂到 Klipper/Mainsail 后同样有 snapshot 端点；闪铸 AD5X/AD5M Pro 固件暴露 MJPEG 流。把这些 HTTP 地址填进监控页即可。</p>
+        </details>
+        <div class="notice info">想要 7×24 无人值守、画面不出内网、自动暂停打印？那更适合自托管的 PrintGuard / Obico 方案（本地 Docker + YOLO 系模型），可以之后再帮你搭。</div>
+      </div>
+    </div>
+  </section>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+/* ===== 云客户端初始化 =====
+ * 部署时由 agent 把云服务 activate 返回的 publicConfig 填入下方占位符。
+ * 这三个值都是无写权限的公开配置，不含任何私密密钥。
+ * 未部署时页面会提示"云服务连接失败"，属正常现象。
+ */
+const PUB = {
+  endpoint: "__ENDPOINT__",
+  oauthRelayBaseUrl: "https://www.workbuddy.cn/v2/as/genie-baas/oauth",
+  publishableKey: "__PUBLISHABLE_KEY__"
+};
+const cloud = WorkBuddyCloud.createWorkBuddyCloud({
+  endpoint: PUB.endpoint,
+  oauthRelayBaseUrl: PUB.oauthRelayBaseUrl,
+  publishableKey: PUB.publishableKey
+});
+
+/* ===== 品牌预设 ===== */
+const BRANDS = {
+  generic:   {name:"通用 / 其他", url:"http://192.168.1.50:8080/?action=snapshot",
+              tip:"通用 MJPEG snapshot 端点，按实际摄像头地址修改。"},
+  bambu:     {name:"拓竹 Bambu Lab", url:"http://127.0.0.1:8080/?action=snapshot",
+              tip:"X1/H2 走 RTSP:322，A1/P1 走 6000 端口私有协议；用第三方转发工具转成 HTTP 快照后填入。需开舱灯。"},
+  creality:  {name:"创想三维 Creality", url:"http://192.168.1.50/webcam/?action=snapshot",
+              tip:"K1/K2 系列 Fluidd webcam 快照端点；AI 检测需在系统设置中开启。"},
+  anycubic:  {name:"纵维立方 Anycubic", url:"http://192.168.1.50/webcam/?action=snapshot",
+              tip:"Kobra 系列 USB 摄像头为标准 UVC，挂 Klipper/Mainsail 后用其 snapshot 端点。"},
+  flashforge:{name:"闪铸 Flashforge", url:"http://192.168.1.50:8080/?action=snapshot",
+              tip:"AD5X/AD5M Pro 固件暴露 MJPEG 流；官方无 AI 炒面检测，靠本服务补足。"}
+};
+
+/* ===== 全局状态 ===== */
+let models = [], curModel = null;
+let curImageData = null;          // data URL（压缩后）
+let curImageBlob = null;
+let monitorTimer = null, monitoring = false, badStreak = 0;
+let deviceId = localStorage.getItem('spg_device') || ('dev-' + Math.random().toString(36).slice(2,10));
+localStorage.setItem('spg_device', deviceId);
+
+const $ = id => document.getElementById(id);
+function toast(msg){const t=$('toast');t.textContent=msg;t.classList.add('show');clearTimeout(t._t);t._t=setTimeout(()=>t.classList.remove('show'),3200);}
+function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+
+/* ===== 标签切换 ===== */
+document.querySelectorAll('.tab').forEach(t=>t.addEventListener('click',()=>{
+  document.querySelectorAll('.tab').forEach(x=>x.classList.remove('active'));
+  document.querySelectorAll('.panel').forEach(x=>x.classList.remove('active'));
+  t.classList.add('active'); $('p-'+t.dataset.tab).classList.add('active');
+  if(t.dataset.tab==='history') loadHistory();
+}));
+
+/* ===== 初始化 ===== */
+async function init(){
+  // 模板态：未填入云服务配置时给出明确引导
+  if(PUB.endpoint.startsWith('__')){
+    setStatus('尚未配置云服务，请先部署','err');
+    toast('这是部署模板：请把 README 中的提示词整段发给 AI agent 完成部署');
+    return;
+  }
+  // 填充品牌下拉
+  const opts = Object.entries(BRANDS).map(([k,v])=>`<option value="${k}">${v.name}</option>`).join('');
+  ['brandSel','defBrand'].forEach(id=>$(id).innerHTML=opts);
+  const savedBrand = localStorage.getItem('spg_brand')||'generic';
+  $('brandSel').value=savedBrand; $('defBrand').value=savedBrand;
+  $('defBrand').onchange=()=>{localStorage.setItem('spg_brand',$('defBrand').value);$('brandSel').value=$('defBrand').value;};
+
+  // 恢复设置
+  $('ppToken').value=localStorage.getItem('spg_token')||'';
+  $('ppTopic').value=localStorage.getItem('spg_topic')||'';
+  $('autoNotify').checked=localStorage.getItem('spg_autonotify')!=='0';
+  $('saveHistoryChk').checked=localStorage.getItem('spg_savehist')!=='0';
+
+  // 品牌卡片
+  $('brandGrid').innerHTML=Object.entries(BRANDS).map(([k,v])=>
+    `<div class="brand-card" data-b="${k}"><div class="n">🖨️ ${v.name}</div><div class="t">${v.tip}<br><code>${esc(v.url)}</code></div></div>`).join('');
+  document.querySelectorAll('.brand-card').forEach(c=>c.addEventListener('click',()=>{
+    const b=BRANDS[c.dataset.b]; $('streamUrl').value=b.url;
+    document.querySelectorAll('.brand-card').forEach(x=>x.classList.remove('sel'));
+    c.classList.add('sel'); toast('已填入 '+b.name+' 的地址模板，请改成实际 IP');
+  }));
+
+  // 模型列表
+  try{
+    models = await cloud.llm.models.list();
+    const usable = models.filter(m=>m.disabled!==true);
+    const withImg = usable.filter(m=>m.supportsImages===true);
+    const pool = withImg.length?withImg:usable;
+    const mo = pool.map(m=>`<option value="${esc(m.id)}">${esc(m.name||m.id)}${m.supportsImages?' 🖼️':''}</option>`).join('');
+    $('modelSel').innerHTML=mo; $('defModel').innerHTML=mo;
+    const savedM=localStorage.getItem('spg_model');
+    if(savedM && pool.some(m=>m.id===savedM)){ $('modelSel').value=savedM; $('defModel').value=savedM; }
+    $('defModel').onchange=()=>{localStorage.setItem('spg_model',$('defModel').value);$('modelSel').value=$('defModel').value;};
+    if(pool.length===0) throw new Error('no model');
+    curModel = pool[0].id;
+    if(!$('modelSel').value) $('modelSel').value=curModel;
+    curModel=$('modelSel').value;
+    setStatus('云服务已连接 · '+pool.length+' 个可用模型','on');
+  }catch(e){
+    setStatus('模型列表加载失败，请刷新','err');
+    toast('模型列表加载失败：'+(e.message||'未知错误'));
+  }
+}
+function setStatus(t,cls){$('statusText').textContent=t;$('statusDot').className='dot'+(cls?' '+cls:'');}
+$('modelSel').addEventListener('change',e=>curModel=e.target.value);
+
+/* ===== 图片上传 ===== */
+const drop=$('drop'), file=$('file');
+drop.onclick=()=>file.click();
+drop.ondragover=e=>{e.preventDefault();drop.classList.add('drag')};
+drop.ondragleave=()=>drop.classList.remove('drag');
+drop.ondrop=e=>{e.preventDefault();drop.classList.remove('drag');if(e.dataTransfer.files[0])loadFile(e.dataTransfer.files[0])};
+file.onchange=e=>{if(e.target.files[0])loadFile(e.target.files[0])};
+$('clearImg').onclick=()=>{curImageData=null;curImageBlob=null;$('preview').style.display='none';$('detectBtn').disabled=true;$('sizeHint').textContent='';};
+
+// 生成模拟"炒面"示例图，便于零门槛体验与链路验证
+$('sampleBtn').onclick=()=>{
+  const c=document.createElement('canvas');c.width=960;c.height=640;
+  const x=c.getContext('2d');
+  // 热床背景
+  const g=x.createLinearGradient(0,0,0,640);g.addColorStop(0,'#23272e');g.addColorStop(1,'#12151a');
+  x.fillStyle=g;x.fillRect(0,0,960,640);
+  x.strokeStyle='#2f3540';x.lineWidth=1;
+  for(let i=0;i<960;i+=40){x.beginPath();x.moveTo(i,0);x.lineTo(i,640);x.stroke()}
+  for(let i=0;i<640;i+=40){x.beginPath();x.moveTo(0,i);x.lineTo(960,i);x.stroke()}
+  // 打印件残余底座
+  x.fillStyle='#3a4048';x.fillRect(330,300,300,240);
+  x.fillStyle='#4a515b';x.fillRect(350,280,260,40);
+  // 乱线团（炒面）
+  x.strokeStyle='#e8622c';x.lineWidth=5;x.lineCap='round';
+  let px=470,py=270;
+  for(let i=0;i<90;i++){
+    const nx=px+(Math.random()-.5)*130, ny=py+(Math.random()-.5)*120;
+    x.beginPath();x.moveTo(px,py);
+    x.quadraticCurveTo(px+(Math.random()-.5)*90,py+(Math.random()-.5)*90,nx,ny);
+    x.stroke();px=nx;py=ny;
+  }
+  x.strokeStyle='#ff8c42';x.lineWidth=3;
+  for(let i=0;i<40;i++){
+    x.beginPath();x.moveTo(400+Math.random()*160,250+Math.random()*60);
+    x.lineTo(380+Math.random()*200,240+Math.random()*120);x.stroke();
+  }
+  c.toBlob(b=>{const r=new FileReader();r.onload=()=>{
+    curImageData=r.result;curImageBlob=b;
+    $('previewImg').src=curImageData;$('preview').style.display='block';$('detectBtn').disabled=false;
+    $('sizeHint').textContent='示例图已生成（模拟炒面场景），可直接点「开始检测」体验';
+  };r.readAsDataURL(b);},'image/jpeg',0.85);
+};
+
+function loadFile(f){
+  if(!f.type.startsWith('image/')){toast('请选择图片文件');return;}
+  const img=new Image(); const url=URL.createObjectURL(f);
+  img.onload=()=>{
+    // 压缩：最长边 1280，JPEG 0.82
+    const max=1280, scale=Math.min(1,max/Math.max(img.width,img.height));
+    const c=document.createElement('canvas');c.width=Math.round(img.width*scale);c.height=Math.round(img.height*scale);
+    c.getContext('2d').drawImage(img,0,0,c.width,c.height);
+    c.toBlob(b=>{
+      curImageBlob=b;
+      const r=new FileReader();
+      r.onload=()=>{curImageData=r.result;$('previewImg').src=curImageData;$('preview').style.display='block';$('detectBtn').disabled=false;
+        $('sizeHint').textContent=`原图 ${img.width}×${img.height}，送检压缩至 ${c.width}×${c.height}，约 ${(b.size/1024).toFixed(0)} KB`;};
+      r.readAsDataURL(b);
+    },'image/jpeg',0.82);
+    URL.revokeObjectURL(url);
+  };
+  img.src=url;
+}
+
+/* ===== 核心：调用多模态大模型检测 ===== */
+function buildPrompt(brand){
+  const b=BRANDS[brand]||BRANDS.generic;
+  return `你是 3D 打印失败检测器（俗称"炒面检测"）。判断这张打印机舱内/热床画面是否存在打印失败迹象。
+
+重点识别：
+- 炒面/spaghetti：喷嘴附近或模型上缠绕的乱线团、散落的塑料丝
+- 打印件脱落：模型从热床掉落、歪斜
+- 层移/layer shift：层与层之间明显错位
+- 团料/blob：喷嘴结瘤、堆积的大块塑料
+- 异物/碎片：热床上的杂乱残料
+
+只输出 JSON，不要任何解释文字，格式严格如下：
+{"failure": <true|false>, "level": "<ok|suspect|failed>", "confidence": <0-100整数>, "type": "<none|spaghetti|detached|layer_shift|blob|debris>", "detail": "<一句话中文描述画面情况>"}
+
+判定标准：画面正常、模型完好贴合热床→ok；有轻微可疑但不明确→suspect；明确看到线团/脱落/严重错位→failed。confidence 表示你对"存在失败"的把握程度（正常画面应给低分）。
+打印机品牌：${b.name}。${b.tip}`;
+}
+
+async function detectImage(dataUrl, brand){
+  const system='你是严格的 3D 打印视觉质检助手，只按要求的 JSON 格式输出，绝不输出多余内容。';
+  let out='';
+  for await (const chunk of cloud.llm.chat.completions.create({
+    model: curModel,
+    messages:[
+      {role:'system',content:system},
+      {role:'user',content:[
+        {type:'text',text:buildPrompt(brand)},
+        {type:'image_url',image_url:{url:dataUrl,detail:'high'}}
+      ]}
+    ],
+    stream:true,
+    response_format:{type:'json_object'},
+    temperature:0.2
+  })){
+    const d=chunk.choices[0]?.delta;
+    if(d?.content) out+=d.content;
+  }
+  out=out.trim().replace(/^```json\s*/i,'').replace(/```\s*$/,'').trim();
+  const m=out.match(/\{[\s\S]*\}/);
+  if(!m) throw new Error('模型未返回有效 JSON：'+out.slice(0,120));
+  const r=JSON.parse(m[0]);
+  return {
+    failure: !!r.failure,
+    level: ['ok','suspect','failed'].includes(r.level)?r.level:'suspect',
+    confidence: Math.max(0,Math.min(100,Number(r.confidence)||0)),
+    type: r.type||'none',
+    detail: String(r.detail||'').slice(0,200)
+  };
+}
+
+const TYPE_CN={none:'正常',spaghetti:'炒面/线团',detached:'打印件脱落',layer_shift:'层移',blob:'团料/结瘤',debris:'异物/残料'};
+function renderResult(r, target, extra){
+  const box=$(target); box.classList.remove('idle');
+  const confCls=r.level==='ok'?'ok':r.level==='warn'?'warn':'bad';
+  const label=r.level==='ok'?'✅ 画面正常':r.level==='suspect'?'⚠️ 疑似异常':'🚨 确认失败';
+  const color=r.level==='ok'?'var(--ok)':r.level==='suspect'?'var(--warn)':'var(--bad)';
+  box.innerHTML=`<div class="verdict ${confCls}">${label}</div>
+    <div class="bar"><i style="width:${r.confidence}%;background:${color}"></i></div>
+    <div class="meta"><span>失败置信度</span><span>${r.confidence}%</span></div>
+    <div class="desc">${esc(r.detail||'—')}</div>
+    <div><span class="tag">类型：${TYPE_CN[r.type]||r.type}</span><span class="tag">${new Date().toLocaleTimeString('zh-CN')}</span></div>`;
+  if(extra)$(extra).innerHTML='';
+}
+
+/* ===== 单张检测 ===== */
+$('detectBtn').onclick=async()=>{
+  if(!curImageData){toast('请先上传图片');return;}
+  const btn=$('detectBtn');btn.disabled=true;btn.innerHTML='<span class="spin"></span> 检测中…';
+  $('result').innerHTML='<div style="text-align:center;color:var(--muted)"><span class="spin"></span><br style="margin-bottom:8px">AI 正在分析画面…</div>';
+  try{
+    const brand=$('brandSel').value;
+    const r=await detectImage(curImageData,brand);
+    renderResult(r,'result','resultExtra');
+    await afterDetect(r,'image',brand);
+  }catch(e){ $('result').innerHTML=`<div style="color:var(--bad);font-size:13px">检测失败：${esc(e.message||'未知错误')}</div>`; }
+  finally{btn.disabled=false;btn.textContent='🔍 开始检测';}
+};
+
+/* ===== 检测后：记录 + 推送 ===== */
+async function afterDetect(r,source,brand,fromMonitor){
+  if($('saveHistoryChk').checked){
+    try{
+      const {error}=await cloud.database.from('detections').insert({
+        device_id:deviceId, source_type:source, brand:brand, verdict:r.level,
+        risk:r.confidence, confidence:r.confidence/100,
+        detail:JSON.stringify({type:r.type,text:r.detail})
+      });
+      if(error) console.warn('记录失败',error.message);
+    }catch(e){console.warn('记录异常',e.message);}
+  }
+  const shouldPush = fromMonitor ? $('autoNotify').checked : $('pushChk').checked;
+  if(shouldPush && (r.level==='suspect'||r.level==='failed')){
+    await pushNotify(r,brand,source);
+  }
+}
+
+async function pushNotify(r,brand,source){
+  const token=$('ppToken').value.trim();
+  if(!token){toast('未填写 PushPlus token，跳过推送');return false;}
+  const icon=r.level==='failed'?'🚨':'⚠️';
+  const title=`${icon} 3D打印${r.level==='failed'?'失败告警':'疑似异常'} · ${BRANDS[brand]?.name||'打印机'}`;
+  const html=`<div style="font-family:sans-serif;line-height:1.8">
+    <h3>${icon} ${r.level==='failed'?'检测到炒面/打印失败':'疑似打印异常'}</h3>
+    <p><b>时间：</b>${new Date().toLocaleString('zh-CN')}</p>
+    <p><b>品牌：</b>${BRANDS[brand]?.name||brand}</p>
+    <p><b>风险分：</b>${r.confidence}/100</p>
+    <p><b>类型：</b>${TYPE_CN[r.type]||r.type}</p>
+    <p><b>说明：</b>${esc(r.detail||'—')}</p>
+    <p style="color:#888;font-size:12px">来源：炒面守望者 · ${source==='stream'?'监控轮询':'图片检测'}</p>
+  </div>`;
+  const body={token,title,content:html,template:'html'};
+  if($('ppTopic').value.trim()) body.topic=$('ppTopic').value.trim();
+  try{
+    const resp=await fetch('https://www.pushplus.plus/send',{
+      method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)
+    });
+    const j=await resp.json();
+    if(j.code===200){toast('✅ 告警已推送');return true;}
+    else{toast('推送失败：'+(j.msg||j.data||j.code));return false;}
+  }catch(e){toast('推送请求失败：'+e.message);return false;}
+}
+
+/* ===== 设置保存 / 测试 ===== */
+$('savePush').onclick=()=>{
+  localStorage.setItem('spg_token',$('ppToken').value.trim());
+  localStorage.setItem('spg_topic',$('ppTopic').value.trim());
+  localStorage.setItem('spg_autonotify',$('autoNotify').checked?'1':'0');
+  localStorage.setItem('spg_savehist',$('saveHistoryChk').checked?'1':'0');
+  toast('设置已保存到本地浏览器');
+};
+$('testPush').onclick=async()=>{
+  const token=$('ppToken').value.trim();
+  if(!token){toast('请先填 token');return;}
+  const b={token,title:'✅ 炒面守望者 · 推送测试',content:'<p>如果你收到这条消息，说明 PushPlus 配置成功。检测到炒面时会第一时间通知你。</p>',template:'html'};
+  if($('ppTopic').value.trim())b.topic=$('ppTopic').value.trim();
+  try{const j=await(await fetch('https://www.pushplus.plus/send',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)})).json();
+    toast(j.code===200?'✅ 测试推送成功，请查收':'推送失败：'+(j.msg||j.code));
+  }catch(e){toast('推送失败：'+e.message)}
+};
+
+/* ===== 监控轮询 ===== */
+function log(msg){const el=$('monLog');const d=document.createElement('div');d.textContent='['+new Date().toLocaleTimeString('zh-CN')+'] '+msg;el.prepend(d);if(el.childElementCount>60)el.lastChild.remove();}
+
+async function grabFrame(url){
+  // 用 fetch 取 blob（要求该 URL 允许 CORS），转 data URL
+  const resp=await fetch(url,{cache:'no-store'});
+  if(!resp.ok) throw new Error('HTTP '+resp.status);
+  const blob=await resp.blob();
+  if(!blob.type.startsWith('image/')) throw new Error('返回不是图片：'+blob.type);
+  return await new Promise((res,rej)=>{const r=new FileReader();r.onload=()=>res(r.result);r.onerror=rej;r.readAsDataURL(blob);});
+}
+
+$('testStreamBtn').onclick=async()=>{
+  const url=$('streamUrl').value.trim();
+  if(!url){toast('请先填快照 URL');return;}
+  $('testStreamBtn').disabled=true;
+  try{
+    const data=await grabFrame(url);
+    $('streamPreview').src=data;$('streamPreviewBox').style.display='block';
+    toast('✅ 取流成功，已显示当前帧');
+  }catch(e){
+    toast('取流失败：'+e.message+'（常见原因是跨域 CORS 或地址不可达）');
+  }finally{$('testStreamBtn').disabled=false;}
+};
+
+$('monitorBtn').onclick=async()=>{
+  if(monitoring)return;
+  const url=$('streamUrl').value.trim();
+  if(!url){toast('请先填快照 URL');return;}
+  // 先验证
+  try{const data=await grabFrame(url);$('streamPreview').src=data;$('streamPreviewBox').style.display='block';}
+  catch(e){toast('取流失败：'+e.message);return;}
+  monitoring=true;badStreak=0;
+  $('monitorBtn').disabled=true;$('monitorStop').disabled=false;
+  $('monResult').innerHTML='<div style="color:var(--muted);text-align:center">监控中…</div>';
+  log('监控已启动，间隔 '+$('interval').value+'s');
+  runMonitorTick();
+  monitorTimer=setInterval(runMonitorTick, Math.max(5,Number($('interval').value)||30)*1000);
+};
+
+$('monitorStop').onclick=()=>{
+  monitoring=false;clearInterval(monitorTimer);
+  $('monitorBtn').disabled=false;$('monitorStop').disabled=true;
+  log('监控已停止');
+};
+
+let ticking=false;
+async function runMonitorTick(){
+  if(!monitoring||ticking)return;
+  ticking=true;
+  try{
+    const url=$('streamUrl').value.trim();
+    const data=await grabFrame(url);
+    $('streamPreview').src=data;
+    const brand=$('brandSel').value;
+    const r=await detectImage(data,brand);
+    const isBad = r.level==='failed' || (r.level==='suspect' && r.confidence>=Number($('threshold').value||60));
+    if($('streakChk').checked){
+      badStreak = isBad ? badStreak+1 : 0;
+      const need=Number($('streak').value)||3;
+      log(`判定 ${r.level} ${r.confidence}% · 连续异常 ${badStreak}/${need}`);
+      renderResult(r,'monResult');
+      if(badStreak>=need){
+        await afterDetect(r,'stream',brand,true);
+        badStreak=0; log('🔥 连续异常达标，已触发告警与推送');
+      }
+    }else{
+      log(`判定 ${r.level} ${r.confidence}%`);
+      renderResult(r,'monResult');
+      if(isBad){await afterDetect(r,'stream',brand,true);log('⚠️ 异常已告警');}
+    }
+  }catch(e){log('本轮失败：'+e.message);}
+  finally{ticking=false;}
+}
+
+/* ===== 历史 ===== */
+async function loadHistory(){
+  $('historyBody').innerHTML='<tr><td colspan="6" class="empty">加载中…</td></tr>';
+  try{
+    const dev=$('deviceFilter').value.trim();
+    let q=cloud.database.from('detections').select('*').order('created_at',{ascending:false}).limit(100);
+    if(dev) q=q.eq('device_id',dev);
+    const {data,error}=await q;
+    if(error) throw error;
+    if(!data||data.length===0){$('historyBody').innerHTML='<tr><td colspan="6" class="empty">暂无记录</td></tr>';return;}
+    $('historyBody').innerHTML=data.map(r=>{
+      const pillCls=r.verdict==='failed'?'bad':r.verdict==='suspect'?'warn':'ok';
+      const pillTx=r.verdict==='failed'?'失败':r.verdict==='suspect'?'疑似':'正常';
+      return `<tr><td>${new Date(r.created_at).toLocaleString('zh-CN')}</td>
+        <td>${esc(r.device_id)}</td><td>${esc(BRANDS[r.brand]?.name||r.brand)}</td>
+        <td><span class="pill ${pillCls}">${pillTx}</span></td><td>${r.risk}</td>
+        <td>${r.source_type==='stream'?'监控':'图片'}</td></tr>`;
+    }).join('');
+  }catch(e){$('historyBody').innerHTML='<tr><td colspan="6" class="empty">加载失败：'+esc(e.message||'未知')+'</td></tr>';}
+}
+$('refreshHistory').onclick=loadHistory;
+$('deviceFilter').addEventListener('keydown',e=>{if(e.key==='Enter')loadHistory()});
+
+init();
+</script>
+</body>
+</html>
