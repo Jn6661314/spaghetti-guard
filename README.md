@@ -18,6 +18,12 @@
 
 ![接入指南界面](docs/screenshot-guide.png)
 
+## 🧠 关于检测模型
+
+本项目默认走「**云端多模态大模型**」路线——模型在云端通过 API 调用，不随仓库分发。如果你想要**本地推理、画面不出内网**，仓库的 [`models/`](models/README.md) 目录收录了可用的开源检测模型（PrintGuard、Obico 等），并说明了各自的许可证与使用场景。
+
+> 厂商（拓竹/闪铸/创想/纵维立方）的官方 AI 检测均为闭源 onboard 模型，不提供权重，因此不存在"品牌特化模型"可开源。
+
 ## ✨ 功能
 
 | 模块 | 能力 |
@@ -126,5 +132,9 @@
 
 - **WorkBuddy Cloud SDK**（`@tencent-ai/workbuddy-cloud-sdk`，MIT License）：通过 CDN 运行时引入，本仓库不包含其源码，版权归原作者所有。
 - **PushPlus**：仅调用其公开 HTTP API，未复用任何代码。
-- 本项目自身代码为原创，采用 [MIT License](LICENSE)。文中提及的其他开源方案仅作选型建议，未复用其代码。
+- 仓库主体代码（`index.html` 等）为原创，采用 [MIT License](LICENSE)。
+- **⚠️ `models/` 目录例外**：其中的开源模型是**独立子模块，不受 MIT 覆盖**：
+  - [`models/printguard-legacy/`](models/printguard-legacy/README.md) 打包了 PrintGuard Legacy 权重，采用 **GPL-2.0-only**，版权归 **Oliver Bravery**，已保留完整许可证与署名。
+  - PrintGuard Standard/Light 与 Obico 为 AGPL 模型，仅提供获取指引、**未打包**，以规避云服务的 AGPL 网络服务条款。
+  - 详见 [`models/README.md`](models/README.md) 的许可对照表。
 
