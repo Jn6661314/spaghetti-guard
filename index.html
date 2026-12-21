@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>炒面守望者 · 3D 打印失败检测云</title>
+<script async src="https://cdn.jsdelivr.net/npm/@tencent-ai/workbuddy-analytics@latest/lib/analytics.global.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@tencent-ai/workbuddy-cloud-sdk@dev/lib/index.global.js"></script>
 <style>
   :root{
@@ -76,6 +77,13 @@
   .preview img{width:100%;display:block;max-height:340px;object-fit:contain;background:#000}
   .preview .clear{position:absolute;top:8px;right:8px;background:rgba(0,0,0,.6);border:none;color:#fff;
     width:28px;height:28px;border-radius:50%;cursor:pointer;font-size:16px}
+  /* 实时画面加载占位：取到真实帧前只显示加载中，绝不暴露破图/空链接 */
+  .cam-loading{min-height:170px;display:flex;flex-direction:column;align-items:center;justify-content:center;
+    gap:12px;background:linear-gradient(135deg,#0d1117,#161b22);color:var(--muted);font-size:13px;text-align:center;padding:20px}
+  .cam-loading .spin{width:26px;height:26px;border-width:3px;border-color:rgba(255,255,255,.25);border-top-color:var(--acc)}
+  .cam-loading.err{color:#f0a}
+  .cam-loading.err .spin{display:none}
+  .preview img[data-cam]{display:none}
 
   .switch{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--muted);cursor:pointer;margin:12px 0}
   .switch input{display:none}
@@ -91,6 +99,13 @@
   .verdict.ok{color:var(--ok)} .verdict.warn{color:var(--warn)} .verdict.bad{color:var(--bad)}
   .bar{height:8px;border-radius:99px;background:var(--line);overflow:hidden;margin:10px 0}
   .bar>i{display:block;height:100%;border-radius:99px;transition:width .5s}
+  .dp{padding:6px 2px}
+  .dp .dp-stage{display:flex;align-items:center;gap:10px;font-size:14px;font-weight:600;color:var(--txt);margin-bottom:14px}
+  .dp .dp-bar{height:10px;border-radius:99px;background:var(--line);overflow:hidden}
+  .dp .dp-bar>i{display:block;height:100%;width:0;border-radius:99px;background:linear-gradient(90deg,var(--acc),var(--acc2));transition:width .3s ease}
+  .dp .dp-meta{display:flex;justify-content:space-between;gap:8px;font-size:11.5px;color:var(--dim);margin-top:8px}
+  .detect-progress{width:100%}
+  .dp .spin{border-color:rgba(255,255,255,.35);border-top-color:var(--acc)}
   .meta{display:flex;justify-content:space-between;font-size:12px;color:var(--muted);margin-top:2px}
   .desc{font-size:13.5px;color:var(--txt);margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
   .tag{display:inline-block;font-size:11px;padding:3px 9px;border-radius:99px;background:var(--card2);
@@ -99,6 +114,7 @@
   .notice{font-size:12px;padding:10px 13px;border-radius:10px;line-height:1.6;margin-top:12px}
   .notice.info{background:rgba(91,141,239,.1);border:1px solid rgba(91,141,239,.3);color:#bcd2ff}
   .notice.warn{background:rgba(255,180,58,.1);border:1px solid rgba(255,180,58,.3);color:#ffd591}
+  .notice.ok{background:rgba(60,200,120,.1);border:1px solid rgba(60,200,120,.3);color:#8fe6b4}
 
   .brand-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:12px;margin-top:8px}
   @media(max-width:700px){.brand-grid{grid-template-columns:1fr}}
@@ -140,13 +156,14 @@
   <header>
     <div class="brand">
       <div class="logo">🍜</div>
-      <div><h1>炒面守望者</h1><p>3D 打印失败（炒面）AI 检测云 · 多模态视觉 + PushPlus 告警</p></div>
+      <div><h1>炒面守望者</h1><p>3D 打印失败（炒面）AI 检测云 · 多模态视觉 + PushPlus 告警 <span style="opacity:.7">· v18:06 本地版</span></p></div>
     </div>
     <div class="status"><span class="dot" id="statusDot"></span><span id="statusText">正在连接云服务…</span></div>
   </header>
 
   <div class="tabs">
     <button class="tab active" data-tab="detect">🔍 图片检测</button>
+    <button class="tab" data-tab="cloud">🔗 云账号</button>
     <button class="tab" data-tab="monitor">📹 监控轮询</button>
     <button class="tab" data-tab="history">📋 检测历史</button>
     <button class="tab" data-tab="settings">⚙️ 设置</button>
@@ -170,10 +187,31 @@
         <select id="brandSel"></select>
         <label>模型</label>
         <select id="modelSel"></select>
+        <label for="detectMode">检测模式（本地零 token）</label>
+        <select id="detectMode">
+          <option value="hybrid">折中 · 本地初筛 + 可疑才用云（推荐，最省 token）</option>
+          <option value="local">纯本地 · 全部用本机模型（零 token，需装 JnAI）</option>
+          <option value="cloud">纯云端 · 全部用云模型（最准，耗 token）</option>
+        </select>
+        <div id="localModelState" class="notice info" style="font-size:12px">本地模型状态检测中…</div>
+        <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--line)">
+          <label style="display:flex;justify-content:space-between;align-items:center">
+            <span>🖥️ 本地模型灵敏度 <small style="color:var(--dim)">越低越灵敏</small></span>
+            <b id="localSensVal" style="color:var(--acc)">50</b>
+          </label>
+          <input type="range" id="localSens" min="10" max="90" value="50" style="width:100%;accent-color:var(--acc)">
+          <label style="display:flex;justify-content:space-between;align-items:center;margin-top:8px">
+            <span>☁️ 云端模型灵敏度 <small style="color:var(--dim)">越低越灵敏</small></span>
+            <b id="cloudSensVal" style="color:var(--acc)">60</b>
+          </label>
+          <input type="range" id="cloudSens" min="10" max="90" value="60" style="width:100%;accent-color:var(--acc)">
+        </div>
         <div class="row" style="margin-top:16px">
           <button class="btn primary" id="detectBtn" disabled>🔍 开始检测</button>
           <button class="btn ghost" id="sampleBtn" style="flex:none">🎬 示例图体验</button>
         </div>
+        <button class="btn ghost" id="detectLocalBtn" style="margin-top:10px;width:100%" disabled>🖥️ 仅本地检测（零 token，用本机 JnAI）</button>
+        <div class="notice info" id="localHint" style="font-size:12px">「仅本地检测」需电脑上运行 Bridge 并装好本地模型；不消耗云端额度。</div>
         <label class="switch"><input type="checkbox" id="pushChk" checked><span class="track"></span>检测异常时推送</label>
         <div class="counter" id="sizeHint"></div>
       </div>
@@ -186,16 +224,72 @@
     </div>
   </section>
 
+  <!-- 云账号 -->
+  <section class="panel" id="p-cloud">
+    <div class="grid">
+      <div class="card">
+        <h2>🔗 打印机云账号登录</h2>
+        <p class="sub">登录后自动拿到设备列表、实时状态、摄像头画面；AI 判定仍由本页的多模态模型完成。</p>
+        <label for="cloudBrand">品牌</label>
+        <select id="cloudBrand">
+          <option value="flashforge">闪铸 Flashforge · Flash Studio 云</option>
+          <option value="bambu">拓竹 Bambu Lab · Bambu Handy 云</option>
+        </select>
+        <label for="cloudRegion">区域</label>
+        <select id="cloudRegion">
+          <option value="auto">自动（先中国区再海外）</option>
+          <option value="global">海外 voxelshare</option>
+          <option value="cn">中国区</option>
+        </select>
+        <label for="cloudAccount">账号（手机号 / 邮箱）</label>
+        <input type="text" id="cloudAccount" placeholder="135xxxxxxxx" autocomplete="username">
+        <div class="row">
+          <div><label for="cloudPass">密码</label><input type="password" id="cloudPass" placeholder="只用于换 token，不落盘" autocomplete="current-password"></div>
+        </div>
+        <label for="cloudCode">短信验证码（拓竹用手机号登录时填，密码可留空）</label>
+        <input type="text" id="cloudCode" inputmode="numeric" placeholder="在 Bambu Handy 里点「获取验证码」后填 6 位数字">
+        <div class="row" style="margin-top:16px">
+          <button class="btn primary" id="cloudLoginBtn">🔓 登录</button>
+          <button class="btn ghost" id="cloudLogoutBtn" style="flex:none">退出</button>
+        </div>
+        <label for="bridgeUrl" style="margin-top:18px">Bridge 服务地址</label>
+        <input type="text" id="bridgeUrl" placeholder="http://127.0.0.1:8765">
+        <button class="btn ghost" id="reconnectBtn" style="margin-top:8px">🔄 重新连接 Bridge</button>
+        <div class="notice info" id="tunnelGuardState" style="display:none"></div>
+        <div class="notice info">网页是纯静态的：浏览器直连厂家云会被 CORS 拦住，RTSP/HLS 也放不出来。所以先在本机跑 <code>python3 bridge/server.py</code>，把它的地址填上面。</div>
+        <div class="notice warn" id="bridgeState" style="display:none"></div>
+      </div>
+      <div class="card">
+        <h2>🖨️ 我的设备</h2>
+        <p class="sub">点「设为 AI 监控源」会自动把画面接到「监控轮询」，异常照旧推送。</p>
+        <div class="notice info" id="screenSourceState" style="display:none"></div>
+        <div id="cloudDevices"><div class="empty"><span class="spin"></span> 正在连接 Bridge，加载设备列表…</div></div>
+      </div>
+    </div>
+  </section>
+
   <!-- 监控轮询 -->
   <section class="panel" id="p-monitor">
+    <div class="card" style="margin-bottom:16px">
+      <h2>🤖 自动守护（打印联动）</h2>
+      <p class="sub">登录云账号并连上 Bridge 后开启：检测到「打印中」自动启动画面检测，打印结束自动停止；判定失败可自动暂停打印。检测在浏览器内进行，页面需保持打开。</p>
+      <div class="row">
+        <div><label for="guardDevice">跟随设备</label><select id="guardDevice"><option value="">（未登录云账号）</option></select></div>
+        <div><label for="guardPoll">状态轮询（秒）</label><input type="number" id="guardPoll" value="30" min="30" max="300" title="最快 30 秒一次；状态查询也别太频繁"></div>
+      </div>
+      <label class="switch"><input type="checkbox" id="guardChk"><span class="track"></span>启用自动守护（打印时自动检测）</label>
+      <label class="switch"><input type="checkbox" id="guardPauseChk"><span class="track"></span>检测到失败时自动暂停打印</label>
+      <div class="notice info" id="guardState">守护未启用</div>
+      <div id="guardLog" style="margin-top:10px;font-size:12px;color:var(--muted);max-height:120px;overflow:auto;font-family:monospace"></div>
+    </div>
     <div class="grid">
       <div class="card">
         <h2>📹 监控画面轮询</h2>
         <p class="sub">填入摄像头的快照 URL，按间隔自动抓帧送检。适合 MJPEG / snapshot 类视频流。</p>
         <label for="streamUrl">快照 / 视频流 URL</label>
-        <input type="text" id="streamUrl" placeholder="http://192.168.1.50:8080/?action=snapshot">
+        <input type="text" id="streamUrl" placeholder="http://192.168.x.x:8080/?action=snapshot">
         <div class="row">
-          <div><label for="interval">检测间隔（秒）</label><input type="number" id="interval" value="30" min="5" max="3600"></div>
+          <div><label for="interval">检测间隔（秒）</label><input type="number" id="interval" value="30" min="30" max="3600" title="最快 30 秒一次；可设到 5 分钟(300秒)以上。实时画面抓取较慢，不建议低于 30 秒"></div>
           <div><label for="threshold">告警置信度（%）</label><input type="number" id="threshold" value="60" min="10" max="100"></div>
         </div>
         <label class="switch"><input type="checkbox" id="streakChk" checked><span class="track"></span>连续 N 帧异常才告警（抑制误报）</label>
@@ -256,6 +350,64 @@
       <div class="card">
         <h2>🎛️ 检测偏好</h2>
         <p class="sub">这些设置同样保存在本浏览器。</p>
+        <div class="notice info">检测模式（本地 / 折中 / 云端）请在「🔍 图片检测」页的「检测模式」下拉中选择。</div>
+        <details style="margin-bottom:12px">
+          <summary>🎯 检测灵敏度（全局 + 按设备）</summary>
+          <div style="padding:10px 0">
+            <p class="sub" style="margin:0 0 8px">数值越低越灵敏（越容易判失败）。「全局默认」对所有设备生效；下面可为单台设备单独覆盖，守护监控自动用该设备的设置。<b>改完点「保存设置」。</b></p>
+            <label style="display:flex;justify-content:space-between;align-items:center">
+              <span>🖥️ 本地灵敏度（全局默认）</span><b id="setLocalSensVal" style="color:var(--acc)">50</b>
+            </label>
+            <input type="range" id="setLocalSens" min="10" max="90" value="50" style="width:100%;accent-color:var(--acc)">
+            <label style="display:flex;justify-content:space-between;align-items:center;margin-top:8px">
+              <span>☁️ 云端灵敏度（全局默认）</span><b id="setCloudSensVal" style="color:var(--acc)">60</b>
+            </label>
+            <input type="range" id="setCloudSens" min="10" max="90" value="60" style="width:100%;accent-color:var(--acc)">
+            <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--line)">
+              <label for="sensDevice">按设备单独设置（需先登录云账号）</label>
+              <select id="sensDevice"><option value="">（未登录云账号）</option></select>
+              <div id="devSensBox" style="display:none;margin-top:10px">
+                <label style="display:flex;justify-content:space-between;align-items:center">
+                  <span>🖥️ 本地灵敏度</span><b id="devLocalSensVal" style="color:var(--acc)">50</b>
+                </label>
+                <input type="range" id="devLocalSens" min="10" max="90" value="50" style="width:100%;accent-color:var(--acc)">
+                <label style="display:flex;justify-content:space-between;align-items:center;margin-top:8px">
+                  <span>☁️ 云端灵敏度</span><b id="devCloudSensVal" style="color:var(--acc)">60</b>
+                </label>
+                <input type="range" id="devCloudSens" min="10" max="90" value="60" style="width:100%;accent-color:var(--acc)">
+                <div style="margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+                  <button class="btn primary sm" id="saveDevSensBtn" style="flex:none">💾 保存该设备灵敏度</button>
+                  <button class="btn ghost sm" id="clearDevSensBtn" style="flex:none">↩ 恢复全局默认</button>
+                  <span id="devSensState" class="sub" style="margin:0"></span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </details>
+        <details style="margin-bottom:12px">
+          <summary>⏰ 桥端自动守护（计划任务，网页关闭也运行）</summary>
+          <div style="padding:10px 0">
+            <p class="sub" style="margin:0 0 10px">由 Bridge 后台定时轮询设备状态：<b>检测到某台打印机进入打印中，自动开始 AI 检测轮巡</b>；打印结束自动停止。配置保存在 Bridge 本机，关掉网页依然生效。</p>
+            <label class="switch"><input type="checkbox" id="agEnabled"><span class="track"></span>启用桥端自动守护</label>
+            <div class="row" style="gap:10px;flex-wrap:wrap;margin-top:10px">
+              <div style="flex:1;min-width:130px"><label for="agPoll">状态轮询间隔（秒）</label><input type="number" id="agPoll" min="30" max="300" value="30" title="最快 30 秒一次"></div>
+              <div style="flex:1;min-width:130px"><label for="agInterval">AI 检测间隔（秒）</label><input type="number" id="agInterval" min="30" max="600" value="30" title="最快 30 秒一次；实时画面抓取较慢，不建议更低"></div>
+            </div>
+            <div class="row" style="gap:10px;flex-wrap:wrap;margin-top:8px">
+              <div style="flex:1;min-width:130px"><label for="agThreshold">告警置信度（%）</label><input type="number" id="agThreshold" min="10" max="100" value="60"></div>
+              <div style="flex:1;min-width:130px"><label for="agStreak">连续异常次数</label><input type="number" id="agStreak" min="1" max="20" value="3"></div>
+            </div>
+            <label class="switch" style="margin-top:8px"><input type="checkbox" id="agAutoPause"><span class="track"></span>连续异常时自动暂停打印</label>
+            <div class="row" style="gap:8px;margin-top:12px;flex-wrap:wrap">
+              <button class="btn primary sm" id="agSaveBtn">💾 保存计划任务</button>
+              <button class="btn ghost sm" id="agRefreshBtn">🔄 刷新运行状态</button>
+              <span id="agSaveState" class="sub" style="margin:0"></span>
+            </div>
+            <div id="agStatus" class="notice info" style="margin-top:10px;font-size:12px">守护状态读取中…</div>
+            <div id="agDevices" class="sub" style="margin:8px 0"></div>
+            <div id="agLogs" style="max-height:150px;overflow:auto;background:rgba(0,0,0,.18);border-radius:8px;padding:8px;font-size:11.5px;line-height:1.6"></div>
+          </div>
+        </details>
         <label for="defBrand">默认品牌</label>
         <select id="defBrand"></select>
         <label for="defModel">默认模型</label>
@@ -289,12 +441,12 @@
           <p>本页面运行在你浏览器里，能直接读取的是<b>图片快照 URL</b>（如 <code>/?action=snapshot</code>、<code>/snapshot.jpg</code>）和同源/允许 CORS 的 MJPEG 单帧。纯 RTSP 流浏览器无法直接解码，需要摄像头或 NVR 提供 HTTP 快照接口，或先用 ffmpeg / go2rtc 转成 HTTP 快照再填入。</p>
         </details>
         <details><summary>拓竹 Bambu Lab</summary>
-          <p>X1/H2 支持 RTSP（端口 322），A1/P1 是 6000 端口私有 JPEG 协议。第三方工具（如 bambu-print-guard）可把画面转为本地 HTTP 快照地址，填入即可。舱内灯需常亮。</p>
+          <p>点上面「云账号」标签，选拓竹登录就能拿到设备列表、状态和实时画面。<b>实时画面由本机官方客户端提供</b>：外网直连，无需打印机和 Bridge 同网段。请在本机打开官方客户端（登录并连上打印机，摄像机页停留前台或后台均可），Bridge 即可取到实时画面。舱内灯需常亮才有清晰画面。<br>若本机未开启官方客户端，且 Bridge 与打印机同网段，则自动回落到局域网取帧。</p>
         </details>
         <details><summary>创想三维 / 纵维立方 / 闪铸</summary>
           <p>创想 K2/K1 系列 Fluidd 界面通常有 <code>/webcam/?action=snapshot</code>；纵维 Kobra 系列 USB 摄像头是标准 UVC，挂到 Klipper/Mainsail 后同样有 snapshot 端点；闪铸 AD5X/AD5M Pro 固件暴露 MJPEG 流。把这些 HTTP 地址填进监控页即可。</p>
         </details>
-        <div class="notice info">想要 7×24 无人值守、画面不出内网、自动暂停打印？那更适合自托管的 PrintGuard / Obico 方案（本地 Docker + YOLO 系模型），可以之后再帮你搭。</div>
+        <div class="notice info">「监控轮询」页的自动守护已支持打印联动与失败自动暂停（页面保持打开即可）。若要 7×24 完全后台无人值守、画面不出内网，则更适合自托管的 PrintGuard / Obico 方案（本地 Docker + YOLO 系模型）。</div>
       </div>
     </div>
   </section>
@@ -313,33 +465,230 @@ const PUB = {
   oauthRelayBaseUrl: "https://www.workbuddy.cn/v2/as/genie-baas/oauth",
   publishableKey: "__PUBLISHABLE_KEY__"
 };
-const cloud = WorkBuddyCloud.createWorkBuddyCloud({
-  endpoint: PUB.endpoint,
-  oauthRelayBaseUrl: PUB.oauthRelayBaseUrl,
-  publishableKey: PUB.publishableKey
-});
+/* 未部署时（endpoint 还是占位符）SDK 会直接抛错，这里兜住：
+   云端 AI 用不了，但「云账号」登录、取流、状态这些本地能力照常可用。 */
+let cloud = null, cloudError = '';
+try{
+  cloud = WorkBuddyCloud.createWorkBuddyCloud({
+    endpoint: PUB.endpoint,
+    oauthRelayBaseUrl: PUB.oauthRelayBaseUrl,
+    publishableKey: PUB.publishableKey
+  });
+}catch(e){
+  cloudError = e && e.message ? e.message : String(e);
+  console.warn('WorkBuddy Cloud 初始化失败，AI 检测不可用：', cloudError);
+}
 
 /* ===== 品牌预设 ===== */
 const BRANDS = {
-  generic:   {name:"通用 / 其他", url:"http://192.168.1.50:8080/?action=snapshot",
+  generic:   {name:"通用 / 其他", url:"http://192.168.x.x:8080/?action=snapshot",
               tip:"通用 MJPEG snapshot 端点，按实际摄像头地址修改。"},
-  bambu:     {name:"拓竹 Bambu Lab", url:"http://127.0.0.1:8080/?action=snapshot",
-              tip:"X1/H2 走 RTSP:322，A1/P1 走 6000 端口私有协议；用第三方转发工具转成 HTTP 快照后填入。需开舱灯。"},
-  creality:  {name:"创想三维 Creality", url:"http://192.168.1.50/webcam/?action=snapshot",
+  bambu:     {name:"拓竹 Bambu Lab", url:"http://127.0.0.1:8765/api/snapshot?sn=<SN>",
+              tip:"已内置云账号直连：「云账号」登录后自动取 X1/H2 的局域网 RTSP 画面；A1/P1 的 6000 端口私有协议本工具暂不支持。需开舱灯。"},
+  creality:  {name:"创想三维 Creality", url:"http://192.168.x.x/webcam/?action=snapshot",
               tip:"K1/K2 系列 Fluidd webcam 快照端点；AI 检测需在系统设置中开启。"},
-  anycubic:  {name:"纵维立方 Anycubic", url:"http://192.168.1.50/webcam/?action=snapshot",
+  anycubic:  {name:"纵维立方 Anycubic", url:"http://192.168.x.x/webcam/?action=snapshot",
               tip:"Kobra 系列 USB 摄像头为标准 UVC，挂 Klipper/Mainsail 后用其 snapshot 端点。"},
-  flashforge:{name:"闪铸 Flashforge", url:"http://192.168.1.50:8080/?action=snapshot",
-              tip:"AD5X/AD5M Pro 固件暴露 MJPEG 流；官方无 AI 炒面检测，靠本服务补足。"}
+  flashforge:{name:"闪铸 Flashforge", url:"http://127.0.0.1:8765/api/snapshot?sn=<SN>",
+              tip:"「云账号」登录 Flash Studio 后自动开流取帧，不需要手填地址；官方无 AI 炒面检测，靠本服务补足。"}
 };
 
 /* ===== 全局状态 ===== */
 let models = [], curModel = null;
 let curImageData = null;          // data URL（压缩后）
 let curImageBlob = null;
-let monitorTimer = null, monitoring = false, badStreak = 0;
+let monitorTimer = null, monitoring = false, badStreak = 0, autoPaused = false;
 let deviceId = localStorage.getItem('spg_device') || ('dev-' + Math.random().toString(36).slice(2,10));
 localStorage.setItem('spg_device', deviceId);
+
+/* ===== 统一设置持久化 =====
+   问题背景：页面同时存在于 云页面 / 本地 8765 / 随机隧道域名 三种 origin，
+   localStorage 按域名隔离，导致"保存后换个入口就丢"。
+   方案：非敏感设置以云数据库 app_settings 的 home 行为唯一真实来源，
+   本地 localStorage 只作即时缓存；token/sid/bridge 地址等敏感项仍只留本地。 */
+const SET_KEY = 'spg_settings_v1';
+const SETTINGS_DEFAULTS = {
+  brand:'generic', model:'', autoNotify:true, saveHist:true,
+  detectMode:'hybrid', localSens:50, cloudSens:60, devSens:{}, guardOn:false, guardAutoPause:false, guardPoll:30, guardSn:'',
+  interval:30, threshold:60, streak:3, streakChk:true, streamUrl:'', cloudBrand:'flashforge'
+};
+let SETTINGS = {...SETTINGS_DEFAULTS};
+let settingsSyncTimer = null;
+let settingsReady = false;   // 云端读取完成前禁止回写，避免空设置覆盖云端
+
+function loadSettingsLocal(){
+  let o = {};
+  try { o = JSON.parse(localStorage.getItem(SET_KEY) || '{}') || {}; } catch(e) {}
+  SETTINGS = {...SETTINGS_DEFAULTS, ...o};
+  // 迁移旧版散落的 localStorage key（仅当新结构里没有该字段）
+  const mig = {
+    brand:['spg_brand', v=>v], model:['spg_model', v=>v],
+    autoNotify:['spg_autonotify', v=>v!=='0'], saveHist:['spg_savehist', v=>v!=='0'],
+    detectMode:['spg_detectmode', v=>v], guardOn:['spg_guard_on', v=>v==='1'],
+    guardAutoPause:['spg_guard_autopause', v=>v==='1'],
+    guardPoll:['spg_guard_poll', v=>Math.max(30,Number(v)||30)], guardSn:['spg_guard_sn', v=>v]
+  };
+  for(const [k, pair] of Object.entries(mig)){
+    if(!Object.prototype.hasOwnProperty.call(o, k)){
+      const v = localStorage.getItem(pair[0]);
+      if(v !== null) SETTINGS[k] = pair[1](v);
+    }
+  }
+}
+function saveSettingsLocal(){ localStorage.setItem(SET_KEY, JSON.stringify(SETTINGS)); }
+
+/* ===== 灵敏度：全局默认 + 按设备覆盖 =====
+   devSens[sn] = { localSens, cloudSens }；未配置或某值为空则回退全局。
+   所有检测入口统一走 sensFor(sn)，保证手动/守护用同一套取值。 */
+function sensFor(sn){
+  const ov = (sn && SETTINGS.devSens && SETTINGS.devSens[sn]) || {};
+  return {
+    localSens: Number(ov.localSens) || SETTINGS.localSens || 50,
+    cloudSens: Number(ov.cloudSens) || SETTINGS.cloudSens || 60,
+    overridden: !!(sn && ov && (ov.localSens || ov.cloudSens))
+  };
+}
+function setDeviceSens(sn, localSens, cloudSens){
+  if(!sn) return;
+  SETTINGS.devSens = SETTINGS.devSens || {};
+  SETTINGS.devSens[sn] = { localSens:Number(localSens)||50, cloudSens:Number(cloudSens)||60 };
+  saveSettings();
+}
+function clearDeviceSens(sn){
+  if(!sn || !SETTINGS.devSens) return;
+  delete SETTINGS.devSens[sn];
+  saveSettings();
+}
+function saveSettings(){
+  saveSettingsLocal();
+  if(!settingsReady || !cloud) return;
+  clearTimeout(settingsSyncTimer);
+  settingsSyncTimer = setTimeout(()=>{
+    cloud.database.from('app_settings').upsert({
+      client_id:'home', data:SETTINGS, updated_at:new Date().toISOString()
+    }).catch(e=>console.warn('[settings] 云端同步失败', e.message));
+  }, 700);
+}
+function applySettingsToUI(){
+  const set = (id, val) => { const el=$(id); if(el) el.value=val; };
+  const chk = (id, val) => { const el=$(id); if(el) el.checked=val; };
+  set('defBrand', SETTINGS.brand); set('brandSel', SETTINGS.brand);
+  chk('autoNotify', !!SETTINGS.autoNotify); chk('saveHistoryChk', SETTINGS.saveHist!==false);
+  set('detectMode', SETTINGS.detectMode||'hybrid');
+  // 全局灵敏度：检测页与设置页两处滑块同步显示
+  ['localSens','setLocalSens'].forEach(id=>set(id, SETTINGS.localSens||50));
+  ['localSensVal','setLocalSensVal'].forEach(id=>{ if($(id))$(id).textContent=SETTINGS.localSens||50; });
+  ['cloudSens','setCloudSens'].forEach(id=>set(id, SETTINGS.cloudSens||60));
+  ['cloudSensVal','setCloudSensVal'].forEach(id=>{ if($(id))$(id).textContent=SETTINGS.cloudSens||60; });
+  chk('guardChk', !!SETTINGS.guardOn); chk('guardPauseChk', !!SETTINGS.guardAutoPause);
+  set('guardPoll', Math.max(30, Number(SETTINGS.guardPoll)||30));
+  set('interval', Math.max(30, Number(SETTINGS.interval)||30)); set('threshold', SETTINGS.threshold||60);
+  set('streak', SETTINGS.streak||3); chk('streakChk', SETTINGS.streakChk!==false);
+  set('streamUrl', SETTINGS.streamUrl||''); set('cloudBrand', SETTINGS.cloudBrand||'flashforge');
+  set('ppToken', localStorage.getItem('spg_token')||'');
+  set('ppTopic', localStorage.getItem('spg_topic')||'');
+}
+function collectSettings(){
+  const v = id => $(id)?.value; const c = id => $(id)?.checked;
+  if($('defBrand')) SETTINGS.brand = v('defBrand');
+  if($('autoNotify')) SETTINGS.autoNotify = !!c('autoNotify');
+  if($('saveHistoryChk')) SETTINGS.saveHist = !!c('saveHistoryChk');
+  if($('detectMode')) SETTINGS.detectMode = v('detectMode');
+  if($('setLocalSens')) SETTINGS.localSens = Number(v('setLocalSens'))||50;
+  else if($('localSens')) SETTINGS.localSens = Number(v('localSens'))||50;
+  if($('setCloudSens')) SETTINGS.cloudSens = Number(v('setCloudSens'))||60;
+  else if($('cloudSens')) SETTINGS.cloudSens = Number(v('cloudSens'))||60;
+  if($('guardChk')) SETTINGS.guardOn = !!c('guardChk');
+  if($('guardPauseChk')) SETTINGS.guardAutoPause = !!c('guardPauseChk');
+  if($('guardPoll')) SETTINGS.guardPoll = Math.max(30, Number(v('guardPoll'))||30);
+  if($('guardDevice')) SETTINGS.guardSn = v('guardDevice')||'';
+  if($('interval')) SETTINGS.interval = Math.max(30, Number(v('interval'))||30);
+  if($('threshold')) SETTINGS.threshold = Number(v('threshold'))||60;
+  if($('streak')) SETTINGS.streak = Number(v('streak'))||3;
+  if($('streakChk')) SETTINGS.streakChk = !!c('streakChk');
+  if($('streamUrl')) SETTINGS.streamUrl = v('streamUrl')||'';
+  if($('cloudBrand')) SETTINGS.cloudBrand = v('cloudBrand')||'flashforge';
+  if($('defModel')) SETTINGS.model = v('defModel')||SETTINGS.model;
+}
+function bindSettingInputs(){
+  // 纯偏好项统一绑定；守护三项/跟随设备有自己的 onchange（含启停副作用），在各自 handler 里调用 saveSettings
+  ['defBrand','autoNotify','saveHistoryChk','detectMode',
+   'interval','threshold','streak','streakChk','streamUrl','cloudBrand',
+   'localSens','cloudSens','setLocalSens','setCloudSens']
+    .forEach(id => { const el=$(id); if(el) el.addEventListener('change', ()=>{collectSettings();saveSettings();}); });
+
+  // 全局灵敏度：4 个滑块（检测页 local/cloud + 设置页 setLocal/setCloud）实时同步数值与彼此
+  const syncGlobalSens = (src, val) => {
+    const isLocal = src.includes('Local');
+    const valId = isLocal ? 'localSensVal' : 'cloudSensVal';
+    const setValId = isLocal ? 'setLocalSensVal' : 'setCloudSensVal';
+    if($(valId))$(valId).textContent=val;
+    if($(setValId))$(setValId).textContent=val;
+    const pair = isLocal
+      ? [src==='localSens'?'setLocalSens':'localSens']
+      : [src==='cloudSens'?'setCloudSens':'cloudSens'];
+    pair.forEach(id=>{ const el=$(id); if(el && el.value!==val) el.value=val; });
+  };
+  ['localSens','setLocalSens','cloudSens','setCloudSens'].forEach(id=>{
+    const el=$(id); if(el) el.addEventListener('input', e=>syncGlobalSens(id, e.target.value));
+  });
+
+  // 按设备灵敏度：设备下拉切换 + 滑块实时显示 + 保存/清除
+  const sensSel=$('sensDevice');
+  if(sensSel) sensSel.addEventListener('change', renderDevSens);
+  ['devLocalSens','devCloudSens'].forEach(id=>{
+    const el=$(id);
+    if(el) el.addEventListener('input', e=>{
+      const valId = id==='devLocalSens' ? 'devLocalSensVal' : 'devCloudSensVal';
+      if($(valId))$(valId).textContent=e.target.value;
+    });
+  });
+  if($('saveDevSensBtn')) $('saveDevSensBtn').onclick=()=>{
+    const sn=$('sensDevice')?.value; if(!sn){toast('请先选择设备');return;}
+    setDeviceSens(sn, $('devLocalSens')?.value, $('devCloudSens')?.value);
+    renderDevSens();
+    toast('✅ 已保存该设备灵敏度');
+  };
+  if($('clearDevSensBtn')) $('clearDevSensBtn').onclick=()=>{
+    const sn=$('sensDevice')?.value; if(!sn){toast('请先选择设备');return;}
+    clearDeviceSens(sn); renderDevSens();
+    toast('↩ 已恢复为全局默认');
+  };
+}
+
+// 渲染"按设备灵敏度"区：下拉列表 + 当前设备的覆盖值/状态
+function renderDevSens(){
+  const sel=$('sensDevice'); if(!sel) return;
+  const list=(CG.devices||[]).filter(d=>d&&d.sn);
+  const prev=sel.value;
+  sel.innerHTML = list.length
+    ? '<option value="">（全局默认，不单独设置）</option>'
+      + list.map(d=>`<option value="${esc(d.sn)}">${esc(d.name||d.sn)}${d.brand==='bambu'?' · 拓竹':(d.brand==='flashforge'?' · 闪铸':'')}</option>`).join('')
+    : '<option value="">（未登录云账号）</option>';
+  if(prev && (prev==='' || list.some(d=>d.sn===prev))) sel.value=prev;
+  const sn=sel.value;
+  const box=$('devSensBox'); if(box) box.style.display = sn ? 'block' : 'none';
+  if(!sn) return;
+  const g=sensFor(sn);
+  ['devLocalSens','devCloudSens'].forEach(id=>{ if($(id))$(id).value = id==='devLocalSens'?g.localSens:g.cloudSens; });
+  if($('devLocalSensVal'))$('devLocalSensVal').textContent=g.localSens;
+  if($('devCloudSensVal'))$('devCloudSensVal').textContent=g.cloudSens;
+  if($('devSensState')) $('devSensState').textContent = g.overridden ? '● 已单独覆盖' : '○ 当前沿用全局默认';
+}
+async function syncSettingsFromCloud(){
+  if(!cloud){ settingsReady=true; return; }
+  try{
+    const {data,error} = await cloud.database.from('app_settings')
+      .select('data').eq('client_id','home').limit(1);
+    if(!error && data && data.length && data[0].data){
+      SETTINGS = {...SETTINGS_DEFAULTS, ...data[0].data};
+      saveSettingsLocal();
+      applySettingsToUI();
+    }
+  }catch(e){ console.warn('[settings] 云端读取失败', e.message); }
+  settingsReady=true;
+}
+loadSettingsLocal();
 
 const $ = id => document.getElementById(id);
 function toast(msg){const t=$('toast');t.textContent=msg;t.classList.add('show');clearTimeout(t._t);t._t=setTimeout(()=>t.classList.remove('show'),3200);}
@@ -353,35 +702,92 @@ document.querySelectorAll('.tab').forEach(t=>t.addEventListener('click',()=>{
   if(t.dataset.tab==='history') loadHistory();
 }));
 
+/* ===== 桥端自动守护（计划任务） ===== */
+function agField(id, val){ const el=$(id); if(el && val!==undefined && val!==null) el.value=val; }
+async function loadAGConfig(){
+  if(!bridgeBase()) return;
+  try{
+    const d=await api('/api/autoguard/status');
+    const c=d.config||{};
+    if($('agEnabled')) $('agEnabled').checked=!!c.enabled;
+    agField('agPoll',c.poll); agField('agInterval',c.interval);
+    agField('agThreshold',c.threshold); agField('agStreak',c.streak);
+    if($('agAutoPause')) $('agAutoPause').checked=!!c.autoPause;
+    renderAGStatus(d);
+  }catch(e){ const s=$('agStatus'); if(s) s.textContent='守护状态读取失败：'+e.message; }
+}
+function renderAGStatus(d){
+  const st=d.state||{}, on=!!(d.config&&d.config.enabled);
+  const s=$('agStatus');
+  if(s){
+    s.className='notice '+(on?'ok':'info');
+    const monitoring=Object.values(st.devices||{}).filter(x=>x.monitoring).length;
+    s.textContent=`守护进程${st.running?'运行中':'未运行'} · 计划任务${on?'已启用':'未启用'} · 正在检测 ${monitoring} 台 · 最近轮询 ${st.last_tick?new Date(st.last_tick*1000).toLocaleTimeString('zh-CN'):'-'}`;
+  }
+  const box=$('agDevices');
+  if(box){
+    const ds=Object.entries(st.devices||{});
+    box.innerHTML=ds.length?ds.map(([sn,v])=>`<div style="padding:4px 0;border-bottom:1px solid var(--line)">${esc(v.name||sn)} · ${esc(v.state||'unknown')} ${v.progress!=null?Number(v.progress)+'%':''} · ${v.monitoring?'🤖 检测中':'待机'} · ${esc(v.last_result||'尚未检测')}</div>`).join(''):'<div class="sub" style="margin:0">暂无设备进入打印状态</div>';
+  }
+  const lg=$('agLogs');
+  if(lg) lg.innerHTML=(st.logs||[]).slice(0,30).map(x=>`<div>${new Date(x.t*1000).toLocaleTimeString('zh-CN')} ${esc(x.msg)}</div>`).join('')||'<div class="sub">暂无日志</div>';
+}
+async function saveAGConfig(){
+  if(!bridgeBase()){toast('请先连接 Bridge');return;}
+  const cfg={
+    enabled: !!$('agEnabled')?.checked,
+    poll: Math.max(30, Number($('agPoll')?.value)||30),
+    interval: Math.max(30, Number($('agInterval')?.value)||30),
+    threshold: Number($('agThreshold')?.value)||60,
+    streak: Number($('agStreak')?.value)||3,
+    autoPause: !!$('agAutoPause')?.checked
+  };
+  try{
+    await api('/api/autoguard/config',{method:'POST',body:JSON.stringify(cfg)});
+    const el=$('agSaveState'); if(el){el.textContent='已保存到 Bridge';setTimeout(()=>el.textContent='',2500);}
+    toast('✅ 计划任务已保存，网页关闭后仍会运行');
+    await loadAGConfig();
+  }catch(e){toast('保存失败：'+e.message);}
+}
+function bindAG(){
+  if($('agSaveBtn')) $('agSaveBtn').onclick=saveAGConfig;
+  if($('agRefreshBtn')) $('agRefreshBtn').onclick=loadAGConfig;
+  setInterval(()=>{ if(bridgeBase() && $('agEnabled')) refreshAGStatus(); },5000);
+}
+async function refreshAGStatus(){
+  try{renderAGStatus(await api('/api/autoguard/status'));}catch(e){}
+}
+
 /* ===== 初始化 ===== */
 async function init(){
-  // 模板态：未填入云服务配置时给出明确引导
-  if(PUB.endpoint.startsWith('__')){
-    setStatus('尚未配置云服务，请先部署','err');
-    toast('这是部署模板：请把 README 中的提示词整段发给 AI agent 完成部署');
-    return;
-  }
-  // 填充品牌下拉
+  // 填充品牌下拉（云账号模式下也要用，所以放在部署判断之前）
   const opts = Object.entries(BRANDS).map(([k,v])=>`<option value="${k}">${v.name}</option>`).join('');
   ['brandSel','defBrand'].forEach(id=>$(id).innerHTML=opts);
-  const savedBrand = localStorage.getItem('spg_brand')||'generic';
-  $('brandSel').value=savedBrand; $('defBrand').value=savedBrand;
-  $('defBrand').onchange=()=>{localStorage.setItem('spg_brand',$('defBrand').value);$('brandSel').value=$('defBrand').value;};
-
-  // 恢复设置
-  $('ppToken').value=localStorage.getItem('spg_token')||'';
-  $('ppTopic').value=localStorage.getItem('spg_topic')||'';
-  $('autoNotify').checked=localStorage.getItem('spg_autonotify')!=='0';
-  $('saveHistoryChk').checked=localStorage.getItem('spg_savehist')!=='0';
+  // 恢复全部设置（统一持久化层）
+  applySettingsToUI();
+  bindSettingInputs();
+  bindAG();
+  $('defBrand').onchange=()=>{$('brandSel').value=$('defBrand').value;};
+  // 先占位为"连接中"，真正的探测在 cloudInit()→detectBridge 完成后进行，避免一开屏就误报"未连接"
+  const lm=$('localModelState'); if(lm){ lm.className='notice info'; lm.innerHTML='<span class="spin"></span> 正在连接 Bridge 并检测本地模型…'; }
+  const bs=$('bridgeState'); if(bs){ bs.style.display='none'; }
 
   // 品牌卡片
   $('brandGrid').innerHTML=Object.entries(BRANDS).map(([k,v])=>
     `<div class="brand-card" data-b="${k}"><div class="n">🖨️ ${v.name}</div><div class="t">${v.tip}<br><code>${esc(v.url)}</code></div></div>`).join('');
   document.querySelectorAll('.brand-card').forEach(c=>c.addEventListener('click',()=>{
-    const b=BRANDS[c.dataset.b]; $('streamUrl').value=b.url;
+    const b=BRANDS[c.dataset.b]; if(!b)return; $('streamUrl').value=b.url;
     document.querySelectorAll('.brand-card').forEach(x=>x.classList.remove('sel'));
     c.classList.add('sel'); toast('已填入 '+b.name+' 的地址模板，请改成实际 IP');
   }));
+
+  // 云端 AI 没部署：只关掉 AI 部分，云账号登录/取流照样可用
+  if(!cloud || PUB.endpoint.startsWith('__')){
+    setStatus('未接入 AI 云服务（云账号功能可用）','err');
+    $('modelSel').innerHTML='<option>未配置模型</option>';
+    $('defModel').innerHTML='<option>未配置模型</option>';
+    return;
+  }
 
   // 模型列表
   try{
@@ -389,11 +795,12 @@ async function init(){
     const usable = models.filter(m=>m.disabled!==true);
     const withImg = usable.filter(m=>m.supportsImages===true);
     const pool = withImg.length?withImg:usable;
-    const mo = pool.map(m=>`<option value="${esc(m.id)}">${esc(m.name||m.id)}${m.supportsImages?' 🖼️':''}</option>`).join('');
-    $('modelSel').innerHTML=mo; $('defModel').innerHTML=mo;
-    const savedM=localStorage.getItem('spg_model');
+    const localOpt = '<option value="__local__">🖥️ 本地模型（本机 JnAI · 零 token）</option>';
+    const mo = localOpt + pool.map(m=>`<option value="${esc(m.id)}">${esc(m.name||m.id)}${m.supportsImages?' 🖼️':''}</option>`).join('');
+    $('modelSel').innerHTML=mo; $('defModel').innerHTML=localOpt+pool.map(m=>`<option value="${esc(m.id)}">${esc(m.name||m.id)}${m.supportsImages?' 🖼️':''}</option>`).join('');
+    const savedM=SETTINGS.model;
     if(savedM && pool.some(m=>m.id===savedM)){ $('modelSel').value=savedM; $('defModel').value=savedM; }
-    $('defModel').onchange=()=>{localStorage.setItem('spg_model',$('defModel').value);$('modelSel').value=$('defModel').value;};
+    $('defModel').onchange=()=>{$('modelSel').value=$('defModel').value;collectSettings();saveSettings();};
     if(pool.length===0) throw new Error('no model');
     curModel = pool[0].id;
     if(!$('modelSel').value) $('modelSel').value=curModel;
@@ -405,7 +812,10 @@ async function init(){
   }
 }
 function setStatus(t,cls){$('statusText').textContent=t;$('statusDot').className='dot'+(cls?' '+cls:'');}
-$('modelSel').addEventListener('change',e=>curModel=e.target.value);
+$('modelSel').addEventListener('change',e=>{
+  if(e.target.value!=='__local__') curModel=e.target.value;   // 本地选项不覆盖云模型名
+  collectSettings();
+});
 
 /* ===== 图片上传 ===== */
 const drop=$('drop'), file=$('file');
@@ -414,7 +824,8 @@ drop.ondragover=e=>{e.preventDefault();drop.classList.add('drag')};
 drop.ondragleave=()=>drop.classList.remove('drag');
 drop.ondrop=e=>{e.preventDefault();drop.classList.remove('drag');if(e.dataTransfer.files[0])loadFile(e.dataTransfer.files[0])};
 file.onchange=e=>{if(e.target.files[0])loadFile(e.target.files[0])};
-$('clearImg').onclick=()=>{curImageData=null;curImageBlob=null;$('preview').style.display='none';$('detectBtn').disabled=true;$('sizeHint').textContent='';};
+function syncDetectBtns(disabled){ const a=$('detectBtn'), b=$('detectLocalBtn'); if(a)a.disabled=disabled; if(b)b.disabled=disabled; }
+$('clearImg').onclick=()=>{curImageData=null;curImageBlob=null;$('preview').style.display='none';syncDetectBtns(true);$('sizeHint').textContent='';};
 
 // 生成模拟"炒面"示例图，便于零门槛体验与链路验证
 $('sampleBtn').onclick=()=>{
@@ -445,7 +856,7 @@ $('sampleBtn').onclick=()=>{
   }
   c.toBlob(b=>{const r=new FileReader();r.onload=()=>{
     curImageData=r.result;curImageBlob=b;
-    $('previewImg').src=curImageData;$('preview').style.display='block';$('detectBtn').disabled=false;
+    $('previewImg').src=curImageData;$('preview').style.display='block';syncDetectBtns(false);
     $('sizeHint').textContent='示例图已生成（模拟炒面场景），可直接点「开始检测」体验';
   };r.readAsDataURL(b);},'image/jpeg',0.85);
 };
@@ -454,24 +865,24 @@ function loadFile(f){
   if(!f.type.startsWith('image/')){toast('请选择图片文件');return;}
   const img=new Image(); const url=URL.createObjectURL(f);
   img.onload=()=>{
-    // 压缩：最长边 1280，JPEG 0.82
-    const max=1280, scale=Math.min(1,max/Math.max(img.width,img.height));
+    // 压缩：最长边 768（小主机本地模型提速、降内存，视觉 token 约为 1280 的 36%），JPEG 0.78
+    const max=768, scale=Math.min(1,max/Math.max(img.width,img.height));
     const c=document.createElement('canvas');c.width=Math.round(img.width*scale);c.height=Math.round(img.height*scale);
     c.getContext('2d').drawImage(img,0,0,c.width,c.height);
     c.toBlob(b=>{
       curImageBlob=b;
       const r=new FileReader();
-      r.onload=()=>{curImageData=r.result;$('previewImg').src=curImageData;$('preview').style.display='block';$('detectBtn').disabled=false;
+      r.onload=()=>{curImageData=r.result;$('previewImg').src=curImageData;$('preview').style.display='block';syncDetectBtns(false);
         $('sizeHint').textContent=`原图 ${img.width}×${img.height}，送检压缩至 ${c.width}×${c.height}，约 ${(b.size/1024).toFixed(0)} KB`;};
       r.readAsDataURL(b);
-    },'image/jpeg',0.82);
+    },'image/jpeg',0.78);
     URL.revokeObjectURL(url);
   };
   img.src=url;
 }
 
 /* ===== 核心：调用多模态大模型检测 ===== */
-function buildPrompt(brand){
+function buildPrompt(brand, sn){
   const b=BRANDS[brand]||BRANDS.generic;
   return `你是 3D 打印失败检测器（俗称"炒面检测"）。判断这张打印机舱内/热床画面是否存在打印失败迹象。
 
@@ -486,10 +897,13 @@ function buildPrompt(brand){
 {"failure": <true|false>, "level": "<ok|suspect|failed>", "confidence": <0-100整数>, "type": "<none|spaghetti|detached|layer_shift|blob|debris>", "detail": "<一句话中文描述画面情况>"}
 
 判定标准：画面正常、模型完好贴合热床→ok；有轻微可疑但不明确→suspect；明确看到线团/脱落/严重错位→failed。confidence 表示你对"存在失败"的把握程度（正常画面应给低分）。
+灵敏度要求：${(()=>{const s=sensFor(sn).cloudSens; if(s<=30)return '判定要非常灵敏：哪怕只有轻微、疑似失败迹象也要判 failed/suspect，confidence 从宽给高分，宁可误报也不错漏。'; if(s<=55)return '判定偏灵敏：有较明显的失败迹象就判 failed，轻微可疑判 suspect。'; if(s<=75)return '判定标准适中：明确失败才判 failed，可疑判 suspect，正常判 ok。'; return '判定要保守严格：只有非常明确、严重的失败才判 failed，轻微迹象一律判 ok，避免误报。';})()}
 打印机品牌：${b.name}。${b.tip}`;
 }
 
-async function detectImage(dataUrl, brand){
+/* 云端精判（原有逻辑） */
+async function detectCloud(dataUrl, brand, sn){
+  if(!cloud) throw new Error('未部署 AI 云服务：先按 README 里那段提示词把 WorkBuddy 云部署好（云账号登录、取流不受影响）');
   const system='你是严格的 3D 打印视觉质检助手，只按要求的 JSON 格式输出，绝不输出多余内容。';
   let out='';
   for await (const chunk of cloud.llm.chat.completions.create({
@@ -497,7 +911,7 @@ async function detectImage(dataUrl, brand){
     messages:[
       {role:'system',content:system},
       {role:'user',content:[
-        {type:'text',text:buildPrompt(brand)},
+        {type:'text',text:buildPrompt(brand, sn)},
         {type:'image_url',image_url:{url:dataUrl,detail:'high'}}
       ]}
     ],
@@ -517,8 +931,62 @@ async function detectImage(dataUrl, brand){
     level: ['ok','suspect','failed'].includes(r.level)?r.level:'suspect',
     confidence: Math.max(0,Math.min(100,Number(r.confidence)||0)),
     type: r.type||'none',
-    detail: String(r.detail||'').slice(0,200)
+    detail: String(r.detail||'').slice(0,200),
+    via:'cloud'
   };
+}
+
+/* 本地初筛：调 bridge 的本机 JnAI 视觉模型（零 token） */
+async function detectLocal(dataUrl, brand, sn){
+  const base = bridgeBase();
+  if(!base) throw new Error('未连接 Bridge');
+  const r = await fetch(base + '/api/detect', {
+    method:'POST',
+    headers:{'Content-Type':'application/json','X-SG-Session':CG.sid||''},
+    body: JSON.stringify({image:dataUrl, brand:brand||'', threshold: sensFor(sn).localSens})
+  });
+  const j = await r.json();
+  if(!j.ok) throw new Error(j.error||'本地检测失败');
+  return {...j.result, via:'local'};
+}
+
+/* 统一入口：按检测模式分派
+   hybrid = 本地初筛，明确正常直接用本地（省 token），可疑才调云精判；本地不可用则降级纯云 */
+async function detectImage(dataUrl, brand, forceMode, sn){
+  // 模型下拉里选了「本地模型」→ 强制本地，优先级最高
+  if($('modelSel')?.value === '__local__'){
+    const r = await detectLocal(dataUrl, brand, sn); r.via='local'; return r;
+  }
+  const mode = forceMode || ($('detectMode')?.value) || localStorage.getItem('spg_detectmode') || 'hybrid';
+  if(mode === 'local'){
+    const r = await detectLocal(dataUrl, brand, sn);
+    r.via = 'local';
+    return r;
+  }
+  if(mode === 'cloud'){
+    const r = await detectCloud(dataUrl, brand, sn);
+    r.via = 'cloud';
+    return r;
+  }
+  // hybrid 折中：本地先判
+  try{
+    const pre = await detectLocal(dataUrl, brand, sn);
+    // 本地明确判定正常（ok 且失败分低）→ 直接采信，不烧云 token
+    if(pre.level === 'ok' && pre.confidence < 40){
+      pre.via = 'local';
+      return pre;
+    }
+    // 本地认为可疑/失败 → 调云端精判确认，避免误报/漏报
+    const r = await detectCloud(dataUrl, brand, sn);
+    r.via = 'hybrid->cloud';
+    return r;
+  }catch(e){
+    // 本地模型不可用（未装 JnAI / bridge 断开）→ 无缝降级纯云
+    console.warn('本地初筛不可用，降级云端：'+e.message);
+    const r = await detectCloud(dataUrl, brand, sn);
+    r.via = 'cloud(fallback)';
+    return r;
+  }
 }
 
 const TYPE_CN={none:'正常',spaghetti:'炒面/线团',detached:'打印件脱落',layer_shift:'层移',blob:'团料/结瘤',debris:'异物/残料'};
@@ -531,28 +999,94 @@ function renderResult(r, target, extra){
     <div class="bar"><i style="width:${r.confidence}%;background:${color}"></i></div>
     <div class="meta"><span>失败置信度</span><span>${r.confidence}%</span></div>
     <div class="desc">${esc(r.detail||'—')}</div>
-    <div><span class="tag">类型：${TYPE_CN[r.type]||r.type}</span><span class="tag">${new Date().toLocaleTimeString('zh-CN')}</span></div>`;
+    <div><span class="tag">类型：${TYPE_CN[r.type]||r.type}</span><span class="tag">${new Date().toLocaleTimeString('zh-CN')}</span>${r.via?`<span class="tag" style="opacity:.75">${r.via.startsWith('local')?'🖥️ 本地':'☁️ 云端'}${r.via.includes('->')?'复核':''}</span>`:''}</div>`;
   if(extra)$(extra).innerHTML='';
+}
+
+/* ===== 检测进度反馈：上传中 → 上传成功 → 本地模型分析中 → 完成 =====
+   本地/云端是单次请求无真实进度，用分段模拟爬坡：字节上传阶段快、模型推理阶段慢，
+   真实结果返回时立即补到 100%，避免"到 99% 卡住"的观感。 */
+let _progTimer=null;
+function renderProgress(pct, stage, note){
+  const box=$('result');
+  if(!box || !box.querySelector('.dp')){
+    box.classList.remove('idle');
+    box.innerHTML=`<div class="dp">
+      <div class="dp-stage"><span class="spin"></span><b class="dp-label">准备中…</b></div>
+      <div class="dp-bar"><i></i></div>
+      <div class="dp-meta"><span class="dp-note"></span><span class="dp-pct">0%</span></div>
+    </div>`;
+  }
+  box.querySelector('.dp-label').textContent=stage;
+  box.querySelector('.dp-bar>i').style.width=pct+'%';
+  box.querySelector('.dp-note').textContent=note||'';
+  box.querySelector('.dp-pct').textContent=Math.round(pct)+'%';
+}
+function startProgress(kind){
+  let pct=0, stage='上传中', note='正在压缩并上传图片…';
+  renderProgress(0,stage,note);
+  const isLocal=(kind==='local');
+  const stages=isLocal
+    ? [[6,'上传中','正在压缩并上传图片…'],[22,'上传成功','图片已送达本地 Bridge'],
+       [30,'本地模型分析中','首次加载模型较慢，约 10-30 秒…'],[82,'本地模型分析中','正在推理画面，请稍候…']]
+    : [[6,'上传中','正在压缩并上传图片…'],[30,'上传成功','图片已送达云端'],
+       [55,'云端模型分析中','多模态模型正在推理…'],[85,'云端模型分析中','即将完成…']];
+  let idx=0;
+  clearInterval(_progTimer);
+  _progTimer=setInterval(()=>{
+    // 爬坡到当前阶段上限的 92%，不越过下一阶段阈值
+    const cap=stages[idx][0];
+    const nextCap=(stages[idx+1]||[100])[0];
+    pct=Math.min(cap*0.9+nextCap*0.1, pct+Math.max(0.5,nextCap*0.02));
+    if(pct>=cap-0.5 && idx<stages.length-1) idx++;
+    renderProgress(pct, stages[idx][1], stages[idx][2]);
+  }, 320);
+}
+function stopProgress(){ clearInterval(_progTimer); _progTimer=null; }
+function finishProgress(note){
+  stopProgress();
+  renderProgress(100,'分析完成',note||'结果已生成');
 }
 
 /* ===== 单张检测 ===== */
 $('detectBtn').onclick=async()=>{
   if(!curImageData){toast('请先上传图片');return;}
-  const btn=$('detectBtn');btn.disabled=true;btn.innerHTML='<span class="spin"></span> 检测中…';
-  $('result').innerHTML='<div style="text-align:center;color:var(--muted)"><span class="spin"></span><br style="margin-bottom:8px">AI 正在分析画面…</div>';
+  const btn=$('detectBtn');btn.disabled=true;const lb=$('detectLocalBtn');if(lb)lb.disabled=true;btn.innerHTML='<span class="spin"></span> 检测中…';
+  const wantLocal=($('modelSel')?.value==='__local__') || ($('detectMode')?.value==='local');
+  startProgress(wantLocal?'local':'cloud');
   try{
     const brand=$('brandSel').value;
     const r=await detectImage(curImageData,brand);
+    finishProgress();
     renderResult(r,'result','resultExtra');
     await afterDetect(r,'image',brand);
-  }catch(e){ $('result').innerHTML=`<div style="color:var(--bad);font-size:13px">检测失败：${esc(e.message||'未知错误')}</div>`; }
-  finally{btn.disabled=false;btn.textContent='🔍 开始检测';}
+  }catch(e){ stopProgress(); $('result').innerHTML=`<div style="color:var(--bad);font-size:13px">检测失败：${esc(e.message||'未知错误')}</div>`; }
+  finally{syncDetectBtns(false);btn.textContent='🔍 开始检测';}
+};
+
+/* 独立「仅本地检测」按钮：强制走本机 JnAI，零 token，不受默认模式设置影响 */
+$('detectLocalBtn').onclick=async()=>{
+  if(!curImageData){toast('请先上传图片');return;}
+  const btn=$('detectLocalBtn');const old=btn.textContent;
+  btn.disabled=true;btn.innerHTML='<span class="spin"></span> 本地分析中…';
+  startProgress('local');
+  try{
+    const brand=$('brandSel').value;
+    const r=await detectImage(curImageData,brand,'local');  // 强制本地
+    finishProgress();
+    renderResult(r,'result','resultExtra');
+    await afterDetect(r,'image',brand);
+  }catch(e){
+    stopProgress();
+    $('result').innerHTML=`<div style="color:var(--bad);font-size:13px">本地检测失败：${esc(e.message||'未知错误')}<br>请确认电脑 Bridge 在运行、已装本地模型（设置页可见状态）。</div>`;
+  }finally{btn.disabled=false;btn.textContent=old;syncDetectBtns(false);}
 };
 
 /* ===== 检测后：记录 + 推送 ===== */
 async function afterDetect(r,source,brand,fromMonitor){
   if($('saveHistoryChk').checked){
     try{
+      if(!cloud) throw new Error('未部署 AI 云服务');
       const {error}=await cloud.database.from('detections').insert({
         device_id:deviceId, source_type:source, brand:brand, verdict:r.level,
         risk:r.confidence, confidence:r.confidence/100,
@@ -597,9 +1131,8 @@ async function pushNotify(r,brand,source){
 $('savePush').onclick=()=>{
   localStorage.setItem('spg_token',$('ppToken').value.trim());
   localStorage.setItem('spg_topic',$('ppTopic').value.trim());
-  localStorage.setItem('spg_autonotify',$('autoNotify').checked?'1':'0');
-  localStorage.setItem('spg_savehist',$('saveHistoryChk').checked?'1':'0');
-  toast('设置已保存到本地浏览器');
+  collectSettings(); saveSettings();
+  toast(cloud?'设置已保存，并同步到云端（换设备/换浏览器也在）':'设置已保存到本地浏览器');
 };
 $('testPush').onclick=async()=>{
   const token=$('ppToken').value.trim();
@@ -636,7 +1169,7 @@ $('testStreamBtn').onclick=async()=>{
   }finally{$('testStreamBtn').disabled=false;}
 };
 
-$('monitorBtn').onclick=async()=>{
+async function startMonitor(auto){
   if(monitoring)return;
   const url=$('streamUrl').value.trim();
   if(!url){toast('请先填快照 URL');return;}
@@ -644,12 +1177,19 @@ $('monitorBtn').onclick=async()=>{
   try{const data=await grabFrame(url);$('streamPreview').src=data;$('streamPreviewBox').style.display='block';}
   catch(e){toast('取流失败：'+e.message);return;}
   monitoring=true;badStreak=0;
+  autoPaused=false;                       // 新一轮监控，重置自动暂停去重
   $('monitorBtn').disabled=true;$('monitorStop').disabled=false;
   $('monResult').innerHTML='<div style="color:var(--muted);text-align:center">监控中…</div>';
-  log('监控已启动，间隔 '+$('interval').value+'s');
+  // 实时画面抓取较慢：检测间隔下限 30 秒，防止用户设太小导致空转/重复取流
+  const iv = Math.max(30, Number($('interval').value)||30);
+  $('interval').value = iv;
+  SETTINGS.interval = iv;
+  log((auto?'[自动守护] ':'')+'监控已启动，间隔 '+iv+'s');
   runMonitorTick();
-  monitorTimer=setInterval(runMonitorTick, Math.max(5,Number($('interval').value)||30)*1000);
-};
+  monitorTimer=setInterval(runMonitorTick, iv*1000);
+}
+
+$('monitorBtn').onclick=()=>startMonitor(false);
 
 $('monitorStop').onclick=()=>{
   monitoring=false;clearInterval(monitorTimer);
@@ -666,7 +1206,9 @@ async function runMonitorTick(){
     const data=await grabFrame(url);
     $('streamPreview').src=data;
     const brand=$('brandSel').value;
-    const r=await detectImage(data,brand);
+    // 守护监控用跟随设备的独立灵敏度（未覆盖则回退全局）；手动检测不传 sn → 全局默认
+    const sn = (typeof GD!=='undefined' && GD.sn) || $('guardDevice')?.value || '';
+    const r=await detectImage(data,brand,undefined,sn);
     const isBad = r.level==='failed' || (r.level==='suspect' && r.confidence>=Number($('threshold').value||60));
     if($('streakChk').checked){
       badStreak = isBad ? badStreak+1 : 0;
@@ -675,22 +1217,136 @@ async function runMonitorTick(){
       renderResult(r,'monResult');
       if(badStreak>=need){
         await afterDetect(r,'stream',brand,true);
+        await maybeAutoPausePrinter(r);
         badStreak=0; log('🔥 连续异常达标，已触发告警与推送');
       }
     }else{
       log(`判定 ${r.level} ${r.confidence}%`);
       renderResult(r,'monResult');
-      if(isBad){await afterDetect(r,'stream',brand,true);log('⚠️ 异常已告警');}
+      if(isBad){await afterDetect(r,'stream',brand,true);await maybeAutoPausePrinter(r);log('⚠️ 异常已告警');}
     }
   }catch(e){log('本轮失败：'+e.message);}
   finally{ticking=false;}
 }
+
+/* ===== 自动守护：打印联动 + 自动暂停 ===== */
+const GD = {
+  timer: null,          // 打印状态轮询定时器
+  lastPrinting: false,  // 上一轮是否打印中（检测状态边沿）
+  sn: '',               // 跟随设备 SN
+  busy: false
+};
+
+function glog(msg){const el=$('guardLog');if(!el)return;const d=document.createElement('div');d.textContent='['+new Date().toLocaleTimeString('zh-CN')+'] '+msg;el.prepend(d);if(el.childElementCount>40)el.lastChild.remove();}
+function gstate(txt,cls){const el=$('guardState');if(!el)return;el.textContent=txt;el.className='notice '+(cls||'info');el.style.display='block';}
+
+// 读取开关：自动守护 / 自动暂停 存本地浏览器
+function guardOn(){return $('guardChk').checked;}
+function pauseOn(){return $('guardPauseChk').checked;}
+function guardPollMs(){return Math.max(30,Number($('guardPoll').value)||30)*1000;}
+
+// 把云账号里的设备同步到"跟随设备"下拉
+function syncGuardDevices(){
+  const sel=$('guardDevice');
+  const prev=sel.value;
+  const list=(CG.devices||[]).filter(d=>d && d.sn);
+  sel.innerHTML = list.length
+    ? list.map(d=>`<option value="${esc(d.sn)}">${esc(d.name||d.sn)}${d.brand==='bambu'?' · 拓竹':(d.brand==='flashforge'?' · 闪铸':'')}</option>`).join('')
+    : '<option value="">（未登录云账号）</option>';
+  if(prev && list.some(d=>d.sn===prev)) sel.value=prev;      // 保留选择
+  else { const saved=SETTINGS.guardSn||localStorage.getItem('spg_guard_sn'); if(saved && list.some(d=>d.sn===saved)) sel.value=saved; }
+  GD.sn=sel.value||'';
+  if(GD.sn && SETTINGS.guardSn!==GD.sn){ SETTINGS.guardSn=GD.sn; saveSettings(); }
+}
+
+// 自动暂停：判定失败时调用（仅开守护+开自动暂停+该设备打印中，一次打印只暂停一次）
+async function maybeAutoPausePrinter(r){
+  if(!guardOn() || !pauseOn() || autoPaused) return;
+  if(r.level!=='failed' && !(r.level==='suspect' && r.confidence>=Number($('threshold').value||60))) return;
+  const sn=GD.sn || $('guardDevice').value;
+  if(!sn){glog('⚠️ 未选跟随设备，跳过自动暂停');return;}
+  try{
+    const st=(await api('/api/status?sn='+encodeURIComponent(sn))).status||{};
+    if(st.state!=='printing'){glog('当前非打印中（'+st.state+'），跳过自动暂停');return;}
+    const res=await api('/api/ctl',{method:'POST',body:JSON.stringify({sn,action:'pause'})});
+    autoPaused=true;
+    const why=r.type==='spaghetti'?'炒面':(TYPE_CN[r.type]||r.type||'打印失败');
+    glog('🛑 已自动暂停（'+why+' · '+r.confidence+'%）');
+    toast('🛑 检测到失败，已自动暂停打印');
+    // 追加推送一条暂停通知
+    try{await pushNotify({level:'failed',confidence:r.confidence,type:r.type,detail:(r.detail||'')+'（已自动暂停打印）'},$('brandSel').value,'stream');}catch(e){}
+    setTimeout(refreshStatuses,1500);
+  }catch(e){glog('自动暂停失败：'+e.message);}
+}
+
+// 守护主循环：轮询打印状态，边沿触发启停
+async function guardTick(){
+  if(!guardOn())return;
+  if(GD.busy)return;
+  GD.busy=true;
+  try{
+    const sn=GD.sn || $('guardDevice').value;
+    if(!sn){gstate('守护已开，但无跟随设备（请先登录云账号）','warn');return;}
+    const st=(await api('/api/status?sn='+encodeURIComponent(sn))).status||{};
+    const state=st.state||'unknown';
+    const printing=state==='printing';
+    gstate(`守护运行中 · ${st.name||sn} · ${devPill(state).replace(/<[^>]+>/g,'')} · ${Number(st.progress)||0}%`, 'ok');
+
+    if(printing && !GD.lastPrinting){
+      // 空闲 → 打印中：把该设备的取流地址填入并自动启动监控
+      autoPaused=false;
+      $('streamUrl').value=`${bridgeBase()}/api/snapshot?sn=${encodeURIComponent(sn)}&sid=${encodeURIComponent(CG.sid)}`;
+      glog('▶ 检测到开始打印，自动启动检测');
+      await startMonitor(true);
+    }else if(!printing && GD.lastPrinting){
+      // 打印中 → 结束/暂停/异常：自动停止监控（若仍在监控）
+      if(monitoring){$('monitorStop').onclick();glog('⏹ 打印已结束，自动停止检测');}
+    }
+    GD.lastPrinting=printing;
+  }catch(e){glog('状态轮询失败：'+e.message);}
+  finally{GD.busy=false;}
+}
+
+function startGuard(){
+  if(!CG.sid){toast('请先在「云账号」登录并连上 Bridge');return;}
+  if(!GD.sn){toast('请先选择跟随设备');return;}
+  GD.lastPrinting=false;
+  glog('✅ 自动守护已开启，跟随 '+GD.sn);
+  clearInterval(GD.timer);
+  guardTick();
+  GD.timer=setInterval(guardTick,guardPollMs());
+}
+function stopGuard(){
+  clearInterval(GD.timer);GD.timer=null;
+  glog('自动守护已关闭');
+  gstate('守护未启用','info');
+}
+
+$('guardChk').onchange=()=>{
+  collectSettings();saveSettings();
+  if($('guardChk').checked)startGuard();else stopGuard();
+};
+$('guardPauseChk').onchange=()=>{
+  collectSettings();saveSettings();
+  glog(($('guardPauseChk').checked?'✅ 已开启':'⛔ 已关闭')+'检测失败自动暂停');
+};
+$('guardPoll').onchange=()=>{
+  collectSettings();saveSettings();
+  if(guardOn()){clearInterval(GD.timer);GD.timer=setInterval(guardTick,guardPollMs());glog('状态轮询间隔改为 '+$('guardPoll').value+'s');}
+};
+$('guardDevice').onchange=()=>{
+  GD.sn=$('guardDevice').value;
+  collectSettings();saveSettings();
+  GD.lastPrinting=false;
+  if(guardOn()){glog('跟随设备切换为 '+GD.sn);guardTick();}
+};
 
 /* ===== 历史 ===== */
 async function loadHistory(){
   $('historyBody').innerHTML='<tr><td colspan="6" class="empty">加载中…</td></tr>';
   try{
     const dev=$('deviceFilter').value.trim();
+    if(!cloud) throw new Error('未部署 AI 云服务，历史不可用');
     let q=cloud.database.from('detections').select('*').order('created_at',{ascending:false}).limit(100);
     if(dev) q=q.eq('device_id',dev);
     const {data,error}=await q;
@@ -709,7 +1365,616 @@ async function loadHistory(){
 $('refreshHistory').onclick=loadHistory;
 $('deviceFilter').addEventListener('keydown',e=>{if(e.key==='Enter')loadHistory()});
 
+/* ===== 云账号（Cloud Bridge） ===== */
+// 跨设备恢复守护：sid 有效 + 设置里守护开着 + 有跟随设备 → 自动拉起守护循环
+async function restoreGuard(){
+  if(!CG.sid || !SETTINGS.guardOn){ return false; }
+  if(!GD.sn){
+    glog('守护设置已恢复，但跟随设备未就绪，等待设备列表…');
+    return false;
+  }
+  if(GD.timer){ return true; }  // 已在跑，避免重复
+  $('guardChk').checked=true;
+  GD.lastPrinting=false;
+  glog('🔄 已自动恢复上次守护设置（跟随 '+GD.sn+'）');
+  startGuard();
+  return true;
+}
+
+const CG = {
+  sid: localStorage.getItem('spg_sid') || '',
+  brand: localStorage.getItem('spg_cloud_brand') || 'flashforge',
+  devices: [],
+  timer: null,
+  busy: false,
+  bridgeOk: false,  // detectBridge 完成后设置：是否已连上 Bridge
+  camTimers: {},    // 每台设备的画面轮询定时器
+  camGen: {},       // 轮询代际：收起/重绘时自增，作废旧循环
+  camURLs: {}       // objectURL，切换时释放避免内存泄漏
+};
+/* 画面轮询流：停止所有设备的画面轮询。设备列表重绘/退出登录时调用。 */
+function stopAllCams(){
+  for (const k in CG.camTimers) { clearTimeout(CG.camTimers[k]); }
+  for (const k in CG.camURLs) { try { URL.revokeObjectURL(CG.camURLs[k]); } catch(e){} }
+  for (const k in CG.camGen) { CG.camGen[k] = (CG.camGen[k]||0) + 1; }
+  CG.camTimers = {}; CG.camURLs = {};
+}
+/* 单台设备停止画面轮询。 */
+function stopCam(sn){
+  clearTimeout(CG.camTimers[sn]);
+  if (CG.camURLs[sn]) { try { URL.revokeObjectURL(CG.camURLs[sn]); } catch(e){} delete CG.camURLs[sn]; }
+  CG.camGen[sn] = (CG.camGen[sn]||0) + 1;
+  delete CG.camTimers[sn];
+}
+/* 设备列表本地缓存：页面打开先用上次列表秒显，后台再静默刷新。
+   双品牌并存：缓存整份合并列表（可能同时含闪铸/拓竹），仅按 7 天过期校验，
+   不再按单一 sid 校验（否则登录第二品牌会让整份缓存失效）。7 天过期。 */
+const DEV_CACHE_KEY = 'spg_devices_cache';
+function saveDevicesCache(){
+  try{
+    if(!CG.devices.length) return;
+    const brands = [...new Set(CG.devices.map(d=>d.brand||CG.brand).filter(Boolean))];
+    localStorage.setItem(DEV_CACHE_KEY, JSON.stringify({
+      brands, devices: CG.devices, ts: Date.now()
+    }));
+  }catch(e){}
+}
+function loadDevicesCache(){
+  try{
+    const raw = localStorage.getItem(DEV_CACHE_KEY);
+    if(!raw) return null;
+    const c = JSON.parse(raw);
+    if(!c || !Array.isArray(c.devices) || !c.devices.length) return null;
+    if(Date.now() - (c.ts||0) > 7*24*3600*1000) return null;   // 7 天过期
+    return c;
+  }catch(e){ return null; }
+}
+function clearDevicesCache(){ try{ localStorage.removeItem(DEV_CACHE_KEY); }catch(e){} }
+/* 设备区空占位：区分「未连 Bridge / 未登录 / 已登录但账号下无设备」。
+   只有连上 Bridge 且确认没有设备时，才提示去登录。 */
+function deviceEmptyHTML(){
+  const box = $('cloudDevices');
+  if (!box) return;
+  // Bridge 没真正连上时一律保持加载态，
+  // 只有连上 Bridge 且云端确认无设备，才给出明确提示。
+  if (!CG.bridgeOk) {
+    box.innerHTML = '<div class="empty"><span class="spin"></span> 正在连接 Bridge，加载设备列表…</div>';
+  } else if (!CG.sid) {
+    box.innerHTML = '<div class="empty"><span class="spin"></span> 正在恢复云登录态，加载设备列表…</div>';
+  } else {
+    box.innerHTML = '<div class="empty">账号下暂无设备</div>';
+  }
+}
+function bridgeBase(){ return ($('bridgeUrl').value || '').trim().replace(/\/+$/, ''); }
+function mask(s){ return s ? s.slice(0,3) + '****' + s.slice(-3) : ''; }
+
+/* 探测本机 JnAI 视觉模型是否就绪（用于设置页提示与折中模式自检） */
+async function checkLocalModel(){
+  const el=$('localModelState'); if(!el) return;
+  const base=bridgeBase();
+  if(!base){ el.className='notice warn'; el.textContent='🖥️ 本地模型：未连接 Bridge（本地检测不可用，将走云端）'; return; }
+  try{
+    const r=await fetch(base+'/api/detect/status',{cache:'no-store'});
+    const j=await r.json();
+    if(j.ready){
+      el.className='notice ok';
+      el.textContent=`🖥️ 本地模型就绪：${esc(j.model)}（折中模式下正常画面不烧 token）`;
+    }else if(j.ok && !j.model_present){
+      el.className='notice warn';
+      el.textContent=`🖥️ JnAI 引擎就绪，但缺模型 ${esc(j.model)}。请运行 JnAI 组件完成模型加载。`;
+    }else{
+      el.className='notice warn';
+      el.textContent='🖥️ JnAI 未运行（本地检测将自动降级到云端）。折中/本地模式需在本机安装并启动 JnAI。';
+    }
+  }catch(e){
+    el.className='notice warn';
+    el.textContent='🖥️ 无法检测本地模型状态（Bridge 不可达），本地模式不可用。';
+  }
+}
+
+/* 隧道守护状态 + 地址自愈（隧道重连换地址后，页面自动重读注册表切换，无需手动刷新）
+   服务端已在隧道建立/重连时直写注册表；这里负责"已打开的页面"侧：旧地址失效时自动换新。 */
+let lastSyncedTunnel = '';
+let lastFailedBase = '';
+async function checkTunnelGuard(){
+  const el=$('tunnelGuardState'); if(!el) return;
+  let base=bridgeBase();
+  if(!base){ el.style.display='none'; return; }
+  try{
+    const r=await fetch(base+'/api/tunnel/status',{cache:'no-store'});
+    const j=await r.json();
+    lastFailedBase='';
+    if(j.enabled){
+      el.style.display='block';
+      // SSH 进程活着但探测超时 = 线路慢，不是掉线；用 ok 区分，不误报"重连中"
+      const slow = !j.ok && j.url;
+      el.className='notice '+(j.ok?'ok':'warn');
+      el.textContent=`🛡️ 隧道守护运行中：${j.ok?'已连接':(slow?'线路较慢（探测中）':'重连中')} · 已自动重连 ${j.reconnects||0} 次`+
+        (j.url?` · 地址 ${esc(j.url)}`:'');
+      // 隧道地址变了 → 服务端若还没写成功，前端补写一次（不等 ok，慢线路也同步）
+      if(j.url && j.url!==lastSyncedTunnel){
+        lastSyncedTunnel=j.url;
+        await registerTunnelUrl(j.url);
+      }
+    }else{
+      el.style.display='none';
+    }
+  }catch(e){
+    // 当前地址不可达：多半是隧道重连换了新地址。重读注册表，若地址变了就自动切换。
+    el.style.display='none';
+    if(base!==lastFailedBase){
+      lastFailedBase=base;
+      try{
+        const fresh=(await readTunnelUrl()||'').replace(/\/+$/,'');
+        if(fresh && fresh!==base){
+          console.log('[bridge] 旧地址失效，自动切换到注册表新地址', fresh);
+          $('bridgeUrl').value=fresh;
+          localStorage.setItem('spg_bridge', fresh);
+          lastSyncedTunnel='';
+          detectBridge();               // 重新探测并恢复监控/设备链路
+        }
+      }catch(_){}
+    }
+  }
+}
+
+async function api(path, opts = {}) {
+  const r = await fetch(bridgeBase() + path, {
+    ...opts,
+    headers: { 'X-SG-Session': CG.sid, 'Content-Type': 'application/json', ...(opts.headers || {}) }
+  });
+  const j = await r.json().catch(() => ({ ok: false, error: 'Bridge 没有返回 JSON（服务没起？地址填错？）' }));
+  if (!j.ok) throw new Error(j.error || ('HTTP ' + r.status));
+  return j;
+}
+
+/* ===== Bridge 自动发现 =====
+   1) exe 双击后开隧道，用 ?reg=<隧道URL> 打开本页 → 这里把 URL 写入云数据库注册表
+   2) 任何设备打开本页 → 从注册表读出 URL → 自动连上本机 bridge（无需局域网） */
+async function registerTunnelUrl(url){
+  if(!cloud || !url) return;
+  try{
+    await cloud.database.from('bridge_tunnel').upsert({
+      client_id:'home', tunnel_url:url, updated_at:new Date().toISOString()
+    });
+    console.log('[bridge] 已注册公网地址', url);
+  }catch(e){ console.warn('[bridge] 注册失败', e.message); }
+}
+async function readTunnelUrl(){
+  if(!cloud) return '';
+  try{
+    const {data,error}=await cloud.database.from('bridge_tunnel')
+      .select('tunnel_url').eq('client_id','home').limit(1);
+    if(error||!data||!data.length) return '';
+    return (data[0].tunnel_url||'').trim();
+  }catch(e){ return ''; }
+}
+
+async function detectBridge() {
+  // 连接中过渡态：让"正在连接"至少可见 MIN_MS，避免一开屏就闪出"未连接"造成误判
+  const MIN_MS = 900;
+  const started = Date.now();
+  const bs0=$('bridgeState'); if(bs0){ bs0.style.display='none'; }
+  const lm0=$('localModelState'); if(lm0){ lm0.className='notice info'; lm0.innerHTML='<span class="spin"></span> 正在连接 Bridge…'; }
+  if(!navigator.onLine){ /* 离线也走完流程，最终给明确提示 */ }
+  // 自注册：exe 开隧道后用 ?reg= 打开本页
+  const reg = new URLSearchParams(location.search).get('reg');
+  if(reg && /^https?:\/\//i.test(reg)){
+    await registerTunnelUrl(reg.replace(/\/+$/,''));
+    history.replaceState(null,'',location.pathname);   // 清掉参数，避免误刷新重复写
+  }
+  const cands = [];
+  const registered = await readTunnelUrl();
+  if(registered) cands.push(registered);
+  if (location.protocol.startsWith('http')) cands.push(location.origin);
+  cands.push('http://127.0.0.1:8765', 'http://localhost:8765');
+  const saved = localStorage.getItem('spg_bridge');
+  if (saved) cands.unshift(saved.replace(/\/+$/, ''));
+  $('bridgeUrl').value = saved || cands[0];
+  for (const c of cands) {
+    try {
+      const r = await fetch(c + '/api/health', { cache: 'no-store' });
+      if (!r.ok) continue;
+      // 关键：失效隧道（localhost.run）会返回 HTTP 200 的 HTML 错误页，
+      // 只看 r.ok 会把它当成 Bridge 连上，进而误判"未登录"显示错误占位。
+      // 必须是合法 JSON 且带 Bridge 特征字段才算真正连上。
+      const ct = (r.headers.get('content-type') || '').toLowerCase();
+      if (!ct.includes('json')) continue;
+      const j = await r.json().catch(() => null);
+      if (!j || j.ok !== true || !Array.isArray(j.brands) || !('sessions' in j)) continue;
+      $('bridgeUrl').value = c; localStorage.setItem('spg_bridge', c);
+      await new Promise(res=>setTimeout(res, Math.max(0, MIN_MS-(Date.now()-started))));
+      $('bridgeState').style.display = 'none'; checkLocalModel(); checkTunnelGuard(); return true;
+    } catch (e) {}
+  }
+  await new Promise(res=>setTimeout(res, Math.max(0, MIN_MS-(Date.now()-started))));
+  $('bridgeState').style.display = 'block';
+  $('bridgeState').textContent = '连不上 Bridge。请在电脑上双击「炒面守望者Bridge.exe」，首次会自动打开本页完成连接；或将 Bridge 地址填到上面。';
+  return false;
+}
+
+/* 手动重连：清掉本地缓存的旧地址，强制从云端注册表重拉最新隧道地址再探测。
+   用于隧道换址后浏览器缓存了旧地址、页面自愈没赶上的情况。 */
+async function reconnectBridge(){
+  const btn=$('reconnectBtn'); if(!btn) return;
+  const old=btn.textContent; btn.textContent='🔄 连接中…'; btn.disabled=true;
+  try{
+    localStorage.removeItem('spg_bridge');
+    $('bridgeState').style.display='none';
+    // 读注册表最新地址作为首选候选
+    const fresh=(await readTunnelUrl()||'').replace(/\/+$/,'');
+    if(fresh) $('bridgeUrl').value=fresh;
+    const ok=await detectBridge();
+    if(ok){
+      $('bridgeState').style.display='none';
+      checkLocalModel();
+      await restoreBridgeLogin();
+      alert('✅ Bridge 已重新连接：'+$('bridgeUrl').value);
+    }
+  }finally{
+    btn.textContent=old; btn.disabled=false;
+  }
+}
+
+function devPill(state, online) {
+  // 离线设备优先显示"离线"，且不复用其它设备的状态数据
+  if (online === false) return `<span class="pill">离线</span>`;
+  const map = { idle: ['ok', '空闲'], printing: ['warn', '打印中'], paused: ['warn', '已暂停'],
+                finished: ['ok', '已完成'], error: ['bad', '异常'], unknown: ['', '未知'] };
+  const [cls, txt] = map[state] || ['', state || '未知'];
+  return `<span class="pill ${cls}">${esc(txt)}</span>`;
+}
+
+function renderDevices() {
+  stopAllCams();  // 重绘会销毁 img 引用，必须先停掉所有画面轮询
+  const box = $('cloudDevices');
+  if (!CG.devices.length) { deviceEmptyHTML(); return; }
+  box.innerHTML = CG.devices.map(d => {
+    const off = d.online === false;   // 离线设备：不展示进度/温度/文件/画面，避免串数据
+    const btag = d.brand === 'bambu' ? '<span class="pill">拓竹</span>'
+               : d.brand === 'flashforge' ? '<span class="pill">闪铸</span>' : '';
+    return `
+    <div class="brand-card" data-sn="${esc(d.sn)}" data-brand="${esc(d.brand||'')}" style="cursor:default;margin-bottom:12px">
+      <div class="n">🖨️ ${esc(d.name || d.sn)} ${btag} ${devPill(d._state, d.online)}</div>
+      <div class="t">${esc(d.model || '')} · <code>${esc(d.sn)}</code>${d.ip ? ' · ' + esc(d.ip) : ''}</div>
+      ${off
+        ? `<div style="font-size:12px;color:var(--muted);margin:10px 0 2px">设备当前离线，暂无实时数据</div>`
+        : `<div class="bar" style="margin:10px 0 4px"><i style="width:${Number(d._progress) || 0}%;background:linear-gradient(90deg,var(--acc),var(--acc2))"></i></div>
+      <div class="meta"><span>${Number(d._progress) || 0}%</span>
+        <span>喷嘴 ${d._nozzle ?? '-'}℃ / 热床 ${d._bed ?? '-'}℃</span>
+        <span>${d._remain ? d._remain + ' min' : ''}</span></div>
+      <div style="font-size:11.5px;color:var(--muted);margin-top:6px">${esc(d._file || '')}</div>
+      <div class="preview" data-prev style="display:none;margin-top:10px">
+        <div class="cam-loading" data-camload><span class="spin"></span><span>正在连接实时画面，请稍候…</span></div>
+        <img alt="实时画面" data-cam style="display:none">
+      </div>
+      <div class="row" style="margin-top:10px;flex-wrap:wrap;gap:8px">
+        <button class="btn ghost sm" data-act="view">📺 实时画面</button>
+        <button class="btn ghost sm" data-act="monitor">🤖 设为 AI 监控源</button>
+        <button class="btn ghost sm" data-act="pause">⏸ 暂停</button>
+        <button class="btn ghost sm" data-act="resume">▶ 继续</button>
+        <button class="btn danger sm" data-act="stop">⏹ 停止</button>
+        <button class="btn ghost sm" data-act="light">💡 舱灯</button>
+      </div>`}
+    </div>`;
+  }).join('');
+  if (typeof syncGuardDevices === 'function') syncGuardDevices();
+  if (typeof renderDevSens === 'function') renderDevSens();
+}
+
+async function refreshCloud(verbose) {
+  if (!CG.sid) return;
+  try {
+    const j = await api('/api/devices');
+    CG.devices = j.devices || [];
+    renderDevices();
+    refreshScreenSource();
+    await refreshStatuses();
+    saveDevicesCache();               // 同步最新列表到缓存，下次打开可秒显
+    if (verbose) toast('已刷新 ' + CG.devices.length + ' 台设备');
+  } catch (e) {
+    if (verbose) toast('刷新失败：' + e.message);
+  }
+}
+
+/* 画面源状态：实时画面由本机官方客户端提供（外网可用） */
+async function refreshScreenSource(){
+  const el = $('screenSourceState');
+  if (!el) return;
+  try {
+    const j = await api('/api/screencap/status');
+    if (j && j.available) {
+      el.style.display = '';
+      el.className = 'notice ok';
+      const resume = j.auto_resume
+        ? ` · ✅ 自动续播已开${j.resume_count ? `（已续播 ${j.resume_count} 次）` : ''}`
+        : ' · ⚠️ 自动续播已关（暂停时需手动点播放）';
+      const paused = j.paused ? ' · 🔴 当前视频暂停，正在尝试续播…' : '';
+      const winTitle = (j.window?.title || '').replace(/Bambu\s*Studio/ig, '官方客户端');
+      el.innerHTML = `🖥️ <b>画面源：官方客户端画面通道</b>（外网直连，无需打印机同网段）` +
+        (j.window ? ` · 已捕获窗口「${esc(winTitle)}」` : '') +
+        resume + paused + ` · 请保持`;
+    } else {
+      el.style.display = '';
+      el.className = 'notice warn';
+      el.innerHTML = `⚠️ 未检测到官方客户端画面源。请在本机打开官方客户端（登录并连上打印机），Bridge 才能取到实时画面；或让 Bridge 与打印机同网段走局域网取帧。`;
+    }
+  } catch (e) { /* 旧版 Bridge 无此接口时隐藏提示 */ if (el) el.style.display = 'none'; }
+}
+
+async function refreshStatuses() {
+  for (const d of CG.devices) {
+    const card = document.querySelector(`.brand-card[data-sn="${CSS.escape(d.sn)}"]`);
+    try {
+      const j = await api('/api/status?sn=' + encodeURIComponent(d.sn));
+      const s = j.status || {};
+      // 以接口返回的 online 为准；离线设备一律不展示实时数据，防止串台
+      if (typeof s.online === 'boolean') d.online = s.online;
+      if (d.online === false) {
+        d._state = 'offline';
+        if (card) card.querySelector('.n').innerHTML = `🖨️ ${esc(d.name || d.sn)} ${devPill('offline', false)}`;
+        continue;
+      }
+      d._state = s.state; d._progress = s.progress; d._file = s.file;
+      d._nozzle = Array.isArray(s.nozzle_temp) ? s.nozzle_temp.join('/') : s.nozzle_temp;
+      d._bed = s.bed_temp; d._remain = s.remain_min;
+      if (card && card.querySelector('.bar>i')) {
+        card.querySelector('.n').innerHTML = `🖨️ ${esc(d.name || d.sn)} ${devPill(d._state, d.online)}`;
+        card.querySelector('.bar>i').style.width = (Number(d._progress) || 0) + '%';
+        const meta = card.querySelectorAll('.meta span');
+        meta[0].textContent = (Number(d._progress) || 0) + '%';
+        meta[1].textContent = `喷嘴 ${d._nozzle ?? '-'}℃ / 热床 ${d._bed ?? '-'}℃`;
+        meta[2].textContent = d._remain ? d._remain + ' min' : '';
+        card.querySelector('div[style*="font-size:11.5px"]').textContent = d._file || '';
+      }
+    } catch (e) { /* 单台失败不打断 */ }
+  }
+}
+
+/* 云设备区假加载：手动登录与自动恢复登录态共用。
+   返回 stage(pct,文案,备注) / stop(停定时器) / minShow(最短展示 Promise)。 */
+function startCloudFakeProgress(brand, auto){
+  const devBox = $('cloudDevices');
+  const started = Date.now();
+  const stage = (pct, text, note) => {
+    if(!devBox) return;
+    devBox.innerHTML = `<div class="dp" style="padding:14px 4px">
+      <div class="dp-stage"><span class="spin"></span><span class="dp-stage-text">${esc(text)}</span></div>
+      <div class="dp-bar"><i style="width:${pct}%"></i></div>
+      <div class="dp-meta"><span class="dp-step">${esc(note)}</span><span class="dp-pct">${pct}%</span></div>
+    </div>`;
+  };
+  const first = auto ? '正在恢复云账号…' : '正在连接打印机云…';
+  stage(10, first, auto ? '读取本机已保存的登录态' : '通过本机 Bridge 建立安全连接');
+  let timer = setInterval(() => {
+    const t = (Date.now() - started) / 1000;
+    if (t > 4) stage(72, '正在获取设备列表…', '云端返回中，请稍候');
+    else if (t > 1.2) stage(46, '正在验证账号…', brand === 'bambu' ? '拓竹云端鉴权' : '闪铸云端鉴权');
+  }, 400);
+  return {
+    stage,
+    stop: () => clearInterval(timer),
+    minShow: new Promise(r => setTimeout(r, auto ? 600 : 900))
+  };
+}
+
+async function cloudLogin() {
+  const brand = $('cloudBrand').value;
+  const account = $('cloudAccount').value.trim();
+  const password = $('cloudPass').value;
+  const region = $('cloudRegion').value;
+  const code = ($('cloudCode').value || '').trim();
+  if (!account || (!password && !code)) { toast('填「账号 + 密码」，或拓竹填「账号 + 短信验证码」'); return; }
+  localStorage.setItem('spg_bridge', bridgeBase());
+  localStorage.setItem('spg_cloud_brand', brand);
+  const btn = $('cloudLoginBtn');
+  btn.disabled = true; btn.innerHTML = '<span class="spin"></span> 登录中…';
+  // 云账号假加载：连接云 → 验证账号 → 拉取设备（全局公共函数，登录/自动恢复共用）
+  const { stage: setLoginStage, stop: stopLoginTimer, minShow: minLoginShow } = startCloudFakeProgress(brand);
+  try {
+    const j = await fetch(bridgeBase() + '/api/login', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ brand, account, password, region, code })
+    }).then(r => r.json());
+    if (!j.ok) throw new Error(j.error || '登录失败');
+    await minLoginShow;
+    setLoginStage(92, '设备已取得，正在初始化…', '即将显示设备列表');
+    CG.sid = j.sid; CG.brand = brand;
+    localStorage.setItem('spg_sid', j.sid);
+    CG.devices = j.devices || [];
+    renderDevices();
+    await refreshStatuses();
+    saveDevicesCache();               // 登录后立即写缓存
+    toast(`✅ ${brand === 'bambu' ? '拓竹' : '闪铸'}登录成功（${(j.region && (j.region.env || j.region.region)) || region}），${CG.devices.length} 台设备`);
+    $('cloudPass').value = ''; $('cloudCode').value = '';
+    startCloudPolling();
+    // 自动守护：若上次开着则恢复（统一设置层，restoreGuard 内部去重）
+    await restoreGuard();
+  } catch (e) {
+    stopLoginTimer();
+    const dbox = $('cloudDevices');
+    if (dbox) dbox.innerHTML = `<div class="empty" style="color:var(--bad)">登录失败：${esc(e.message||'未知错误')}</div>`;
+    toast('登录失败：' + e.message);
+  } finally {
+    stopLoginTimer();
+    btn.disabled = false; btn.textContent = '🔓 登录';
+  }
+}
+
+function startCloudPolling() {
+  clearInterval(CG.timer);
+  CG.timer = setInterval(() => {
+    if (!CG.sid || !$('p-cloud').classList.contains('active')) return;
+    refreshStatuses();
+  }, 30000);
+}
+
+async function setCloudSource(sn) {
+  const url = `${bridgeBase()}/api/snapshot?sn=${encodeURIComponent(sn)}&sid=${CG.sid}`;
+  // 拓竹 P1/A1 没有 RTSP：画面走局域网 6000 端口，必须先有 IP
+  $('streamUrl').value = url;
+  document.querySelector('.tab[data-tab="monitor"]').click();
+  toast('已填入监控源，点「启动监控」即开始 AI 盯盘');
+}
+
+if($('reconnectBtn')) $('reconnectBtn').onclick = reconnectBridge;
+$('cloudLoginBtn').onclick = cloudLogin;
+$('cloudLogoutBtn').onclick = async () => {
+  // 双品牌：退出"云账号"默认全退两品牌（需要单退某品牌可传 {brand:'bambu'|'flashforge'}）
+  try { await api('/api/logout', { method: 'POST', body: JSON.stringify({ all: true }) }); } catch (e) {}
+  CG.sid = ''; localStorage.removeItem('spg_sid'); CG.devices = [];
+  clearInterval(CG.timer); stopAllCams(); clearDevicesCache();
+  if (guardOn()) { $('guardChk').checked = false; stopGuard(); }
+  renderDevices();
+  $('cloudDevices').innerHTML = '<div class="empty">已退出</div>';
+  toast('已退出云账号');
+};
+
+$('cloudDevices').addEventListener('click', async (ev) => {
+  const btn = ev.target.closest('button[data-act]');
+  if (!btn) return;
+  const card = btn.closest('.brand-card');
+  const sn = card.dataset.sn;
+  const act = btn.dataset.act;
+  try {
+    if (act === 'view') {
+      const box = card.querySelector('[data-prev]');
+      const img = box.querySelector('img[data-cam]');
+      const load = box.querySelector('[data-camload]');
+      if (box.style.display !== 'none') {
+        // 收起：停掉画面轮询并隐藏
+        stopCam(sn);
+        img.onerror = null; img.onload = null; img.removeAttribute('src');
+        img.style.display = 'none'; box.style.display = 'none';
+        btn.textContent = '📺 实时画面';
+        return;
+      }
+      // 展开：画面轮询流——串行定时拉单帧（不走 MJPEG 长连接，避免公网隧道中断）
+      img.onerror = null; img.onload = null; img.removeAttribute('src');
+      img.style.display = 'none';
+      load.className = 'cam-loading';
+      load.innerHTML = '<span class="spin"></span><span>正在连接实时画面，请稍候…</span>';
+      box.style.display = 'block';
+      btn.textContent = '📴 收起画面';
+
+      const snapUrl = `${bridgeBase()}/api/snapshot?sn=${encodeURIComponent(sn)}&sid=${encodeURIComponent(CG.sid||'')}&thumb=1`;
+      const gen = (CG.camGen[sn] || 0) + 1;
+      CG.camGen[sn] = gen;
+      const intervalMs = 3000;   // 每 3 秒拉一帧新画面（串行：上一张完成后才计时）
+
+      const pull = async () => {
+        // 代际校验：收起或重绘后旧循环立即作废
+        if (CG.camGen[sn] !== gen || box.style.display === 'none') return;
+        const ac = new AbortController();
+        const timer = setTimeout(() => ac.abort(), 60000); // 公网隧道波动，单帧最多等 60s
+        let got = false;
+        try {
+          const r = await fetch(snapUrl, { cache: 'no-store', signal: ac.signal });
+          const ct = (r.headers.get('content-type') || '').toLowerCase();
+          if (r.ok && ct.includes('image/jpeg')) {
+            const buf = await r.arrayBuffer();
+            if (CG.camGen[sn] !== gen) return;  // 拉取期间被收起
+            const blob = new Blob([buf], { type: 'image/jpeg' });
+            const u = URL.createObjectURL(blob);
+            const old = CG.camURLs[sn];
+            CG.camURLs[sn] = u;
+            img.onload = () => { if (old) { try { URL.revokeObjectURL(old); } catch(e){} } };
+            img.src = u; img.style.display = 'block';
+            load.className = 'cam-loading'; load.style.display = 'none';
+            got = true;
+          }
+        } catch (e) { /* 超时/网络错误 → 显示失败占位，下轮重试 */ }
+        finally { clearTimeout(timer); }
+
+        if (CG.camGen[sn] !== gen || box.style.display === 'none') return;
+        if (!got) {
+          img.style.display = 'none';
+          load.style.display = 'flex';
+          load.className = 'cam-loading err';
+          load.textContent = '画面中断，请确认本机官方客户端已打开（将自动重试）';
+        }
+        // 串行安排下一帧
+        CG.camTimers[sn] = setTimeout(pull, intervalMs);
+      };
+      pull();  // 立即拉第一帧
+      return;
+    }
+    if (act === 'monitor') return setCloudSource(sn);
+    if (act === 'light') {
+      await api('/api/light', { method: 'POST', body: JSON.stringify({ sn, on: true }) });
+      return toast('已下发舱灯开启（部分机型只有开）');
+    }
+    // 拓竹暂停/继续/停止通过官方客户端界面按钮完成：用后端返回的即时结果提示
+    const ctlRes = await api('/api/ctl', { method: 'POST', body: JSON.stringify({ sn, action: act }) });
+    toast((ctlRes && ctlRes.result && ctlRes.result.msg) || ('已下发：' + act));
+    setTimeout(refreshStatuses, 2000);
+  } catch (e) { toast('操作失败：' + e.message); }
+});
+
+/* 复用 Bridge 上持久化的登录态：bridge 重启 / 换设备 / 清缓存后，
+   只要本机 bridge 还留着登录，网页连上就自动恢复设备列表，无需重新登录。 */
+async function restoreBridgeLogin(silent){
+  if(!bridgeBase()) return false;
+  let fake = null;
+  try{
+    const h = await fetch(bridgeBase()+'/api/health',{cache:'no-store'}).then(r=>r.json());
+    if(!h.logged_in || !h.sid) return false;
+    // 缓存已秒显时走静默恢复：不播假加载、不重绘列表，避免闪一下倒退
+    if(!silent) fake = startCloudFakeProgress(CG.brand || h.brand || 'flashforge', true);
+    // 采用 bridge 的会话 id（统一持久化 sid），本地旧 sid 一并更新
+    if(CG.sid !== h.sid){
+      CG.sid = h.sid;
+      localStorage.setItem('spg_sid', h.sid);
+    }
+    if(h.brand){ CG.brand = h.brand; localStorage.setItem('spg_cloud_brand', h.brand); }
+    if($('cloudBrand')) $('cloudBrand').value = CG.brand;
+    const d = await fetch(bridgeBase()+'/api/devices',{
+      headers:{'X-SG-Session':CG.sid}
+    }).then(r=>r.json());
+    if(fake){
+      await fake.minShow;
+      fake.stage(94, '正在读取打印状态…', '连接打印机取实时数据');
+    }
+    if(d.ok && d.devices){ CG.devices = d.devices; renderDevices(); saveDevicesCache(); }
+    return true;
+  }catch(e){ return false; }
+  finally{ if(fake) fake.stop(); }
+}
+
+async function cloudInit() {
+  // ① 缓存秒显：先渲染上次设备列表，避免每次打开都空等"重新加载一遍"
+  const cached = loadDevicesCache();
+  if(cached){
+    CG.devices = cached.devices;
+    if(cached.brand) CG.brand = cached.brand;
+    renderDevices();                 // 立即出列表（此刻 bridgeOk 未定，卡片已渲染不受占位影响）
+    refreshStatuses();               // 后台补一次状态（不阻塞）
+  }
+  const ok = await detectBridge();
+  CG.bridgeOk = ok;                    // 探测完成：后续设备区占位据此判断
+  if($('cloudBrand')) $('cloudBrand').value = CG.brand||SETTINGS.cloudBrand||'flashforge';
+  // 先从云端拉取最新设置（跨设备来源），随后再尝试恢复守护，顺序不可颠倒
+  await syncSettingsFromCloud();
+  // ② 缓存命中时静默恢复登录态：跳过假加载，用真实数据覆盖缓存（传 true=silent）
+  if(ok) await restoreBridgeLogin(!!cached);
+  if(ok) await loadAGConfig();          // 读取桥端计划任务配置与运行状态
+  if (CG.sid && ok) {
+    try {
+      await refreshCloud(false);      // 拉最新列表并更新缓存
+      startCloudPolling();
+      await restoreGuard();          // 关键：刷新页面后自动恢复守护循环
+    } catch (e) { CG.sid = ''; }
+  }
+  // 收尾兜底：若设备区没有渲染出任何设备卡片（未登录 / 连上但无设备 / 连不上），
+  // 才把初始的"加载中"换成明确占位。有设备时 renderDevices 已渲染，不动。
+  const box = $('cloudDevices');
+  if (box && !box.querySelector('.brand-card')) deviceEmptyHTML();
+  setInterval(() => { localStorage.setItem('spg_bridge', bridgeBase() || ''); }, 10000);
+  setInterval(checkTunnelGuard, 20000);   // 隧道守护状态 + 地址自愈同步
+}
+
 init();
+cloudInit();
 </script>
 </body>
 </html>
