@@ -1,0 +1,43 @@
+# 炒面守望者 Bridge — 云账号桥接服务
+# Docker / Linux / 飞牛 NAS 通用，放在 bridge/ 目录执行：docker compose up -d --build
+#
+# 说明：容器只负责桥接（登录厂商云、取流、抽帧、自动守护），
+#       AI 检测走云端大模型；账号密码仅换 token，token 落盘在挂载的 data 卷里。
+
+services:
+  spaghetti-bridge:
+    build:
+      context: ..
+      dockerfile: bridge/Dockerfile
+    image: spaghetti-guard-bridge:latest
+    container_name: spaghetti-bridge
+    restart: unless-stopped
+
+    ports:
+      # 宿主机 8765 -> 容器 8765；浏览器/网页端通过它访问 Bridge
+      - "${BRIDGE_PORT:-8765}:8765"
+
+    environment:
+      TZ: Asia/Shanghai
+      # 容器内不自动拉起桌面版 Nexus 检测服务
+      SPG_NO_NEXUS: "1"
+      # 如需本地 Ollama 兜底，填宿主机 Ollama 地址；容器网络用 host.docker.internal
+      # OLLAMA_HOST: "http://host.docker.internal:11434"
+      # 可选：本地 Nexus 检测服务地址（若你在同一网络另起了 Nexus）
+      # SPG_NEXUS_BASE: "http://host.docker.internal:8002"
+
+    volumes:
+      # 登录态持久化（devices.json / flashforge_session.json / bambu_session.json）
+      - ./data:/root/.spaghetti-guard
+
+    # 让容器能解析宿主机 Ollama/Nexus（可选）
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+    # 默认命令：监听所有网卡、禁止自动开浏览器、禁止自动公网隧道
+    # 如需公网隧道（网页端远程访问），把 --no-tunnel 删掉并配置云页面地址：
+    #   --cloud-url https://你的云页面地址
+    command: ["--host", "0.0.0.0", "--port", "8765", "--no-browser", "--no-tunnel"]
+
+    # 若打印机/云需要 host 网络（桥接器一般不需要，云 API 走外网即可）
+    # network_mode: host

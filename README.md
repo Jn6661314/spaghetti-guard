@@ -120,7 +120,10 @@ python3 bridge/server.py --port 8765     # 需要系统里有 ffmpeg
 │   ├── bambu_cloud.py  # 拓竹官方云客户端（登录 / MQTT / 状态）
 │   ├── screencap.py    # 官方客户端画面通道（Windows）
 │   ├── camera.py       # ffmpeg 抽帧（HLS / RTSP → JPEG / MJPEG）
-│   └── requirements.txt
+│   ├── requirements.txt
+│   ├── Dockerfile      # 容器镜像（多架构，内置 ffmpeg）
+│   ├── docker-compose.yml
+│   └── DOCKER.md       # 🐳 Docker / Linux / 飞牛 NAS 部署文档
 ├── docs/
 │   └── 云账号对接说明.md
 ├── README.md           # 本文件
@@ -146,6 +149,21 @@ python3 bridge/server.py --port 8765     # 需要系统里有 ffmpeg
 3. 之后**任何设备**打开云链接，页面自动从注册表读出地址并连回本机 Bridge——手机 4G / 公司 / 外地都能用
 
 前提：跑 exe 的电脑需登录官方客户端并保持可用；黑窗口保持打开即可。
+
+## 🐳 容器版：Docker / Linux / 飞牛 NAS（7×24 常开）
+
+不想开着 Windows 电脑？把 Bridge 跑在 NAS 或服务器上，7×24 无人值守：
+
+```bash
+cd bridge
+mkdir -p data
+docker compose up -d --build
+# 浏览器打开 http://<机器IP>:8765/ → 「云账号」登录闪铸
+```
+
+镜像内置 ffmpeg、支持 amd64/arm64，登录态持久化在 `bridge/data/`。飞牛 NAS 可直接用「Docker → Compose → 新增项目」导入。完整步骤见 **[bridge/DOCKER.md](bridge/DOCKER.md)**。
+
+> 注：容器版走云账号路线，无需打印机开局域网模式；画面取流依赖厂商云/官方客户端画面通道。若你只要局域网直连（8899 协议）的轻量方案，可参考 git 历史里的 `backup-local-bridge` 分支。
 
 ## ⚠️ 适用场景
 
