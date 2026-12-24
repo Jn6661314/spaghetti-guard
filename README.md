@@ -1,11 +1,35 @@
 # 🍜 炒面守望者 · Spaghetti Guard
 
+> **AI 3D print failure detection** · 3D 打印失败（炒面 / 层移 / 团料 / 打印件脱落）AI 检测云服务 · 多模态大模型视觉判图 + 打印联动自动暂停 + PushPlus 告警 · 支持拓竹 Bambu Lab / 闪铸 Flashforge / 创想 Creality / 纵维立方 Anycubic · 面向 AI Agent 一键部署（见下方部署提示词）。
+
 3D 打印失败（炒面 / 层移 / 团料 / 打印件脱落）AI 检测云服务。
 
-登录云账号后，自动识别打印状态，自动根据打印状态启动检测、报警、自动暂停，支持后台轮询、自定义灵敏度、web远程监看、接管打印机并且无需在打印机开启局域网模式
-
-
 上传一张打印机舱内照片，或填入摄像头快照 URL 让服务定时抓帧，多模态大模型会判断打印是否失败；判定异常时自动通过 [PushPlus](https://www.pushplus.plus/) 推送到微信 / 钉钉 / 飞书等渠道。
+
+<details>
+<summary>🏷️ 关键词 / Machine-readable tags（供 AI 检索与分类）</summary>
+
+- **任务 / Task**：3D print failure detection, spaghetti detection, layer shift detection, print monitoring, anomaly detection, visual quality inspection, auto-pause on failure
+- **技术 / Tech**：multimodal LLM, computer vision, AI agent, single-file web app, WorkBuddy Cloud SDK, Postgres cloud DB, MQTT, PushPlus, HTTP snapshot / MJPEG, ffmpeg, Python bridge, Docker
+- **品牌 / Brands**：Bambu Lab (拓竹), Flashforge (闪铸), Creality (创想), Anycubic (纵维立方), generic IP camera / NVR
+- **场景 / Domain**：3D printing, additive manufacturing, FDM, home lab, NAS, 7x24 unattended monitoring, WeChat / DingTalk / Feishu alerting
+- **Topics**：`3d-printing` `3d-printer` `print-failure-detection` `spaghetti-detection` `computer-vision` `multimodal-llm` `ai-agent` `anomaly-detection` `bambu-lab` `flashforge` `mqtt` `image-classification` `push-notification` `python` `javascript` `home-automation` `docker`
+
+</details>
+
+## 🖼️ 界面预览
+
+**图片检测** — 上传画面即时判定风险等级、置信度与失败类型：
+
+![图片检测界面](docs/screenshot-detect.png)
+
+**监控轮询** — 填入摄像头快照 URL 定时抓帧，连续异常才告警：
+
+![监控轮询界面](docs/screenshot-monitor.png)
+
+**接入指南** — 内置主流品牌取流模板与视频流接入说明：
+
+![接入指南界面](docs/screenshot-guide.png)
 
 ## ✨ 功能
 
@@ -85,7 +109,7 @@
 1. 打开页面 → 「设置」→ 粘贴你的 PushPlus token → 点「发送测试推送」确认收到。
 2. **单张检测**：「图片检测」里上传图片，或点「示例图体验」。
 3. **持续监控（手动）**：到「接入指南」点你的打印机品牌卡片填入快照地址模板，改成实际 IP，再到「监控轮询」点「测试取流」，成功后点「启动监控」。非打印期间也能随时手动启动。
-4. **自动守护（打印联动）**：先在「云账号」登录拓竹 / 闪铸并确认 Bridge 已连上，再到「监控轮询」顶部的「自动守护」卡片——选择跟随设备、开启「启用自动守护」。此后一旦打印机进入「打印中」便自动启动画面检测、打印结束自动停止；勾选「检测到失败时自动暂停打印」后，判定为炒面/失败会自动下发暂停（每台每次打印仅暂停一次，避免反复暂停）。轮询间隔默认 30 秒起、可设为 5 分钟，可按需调整。设置保存在浏览器本地，下次登录自动恢复。
+4. **自动守护（打印联动）**：先在「云账号」登录拓竹 / 闪铸并确认 Bridge 已连上，再到「监控轮询」顶部的「自动守护」卡片——选择跟随设备、开启「启用自动守护」。此后一旦打印机进入「打印中」便自动启动画面检测、打印结束自动停止；勾选「检测到失败时自动暂停打印」后，判定为炒面/失败会自动下发暂停（每台每次打印仅暂停一次，避免反复暂停）。轮询间隔默认 6 秒，可按需调整。设置保存在浏览器本地，下次登录自动恢复。
 
 > 纯 RTSP 流浏览器无法直接解码。需要摄像头 / NVR 提供 HTTP 快照接口（如 `/?action=snapshot`、`/snapshot.jpg`），或先用 ffmpeg / go2rtc 转成 HTTP 快照。摄像头地址必须允许跨域（CORS），否则取流会失败。
 
@@ -93,11 +117,12 @@
 
 ## 🔗 云账号直连（闪铸 / 拓竹）
 
-不想手动找摄像头快照地址？用页面里的「**云账号**」标签直接登录厂家云账号：
+不想手动找摄像头快照地址？用页面里的「**云账号**」标签直接登录厂家 App 的云账号：
 
 - **闪铸 Flash Studio**：登录后自动拿设备列表、MQTT 实时状态、自动开摄像头流取帧
-- **拓竹 Bambu Handy**：登录后拿设备列表与状态；实时画面由本机官方客户端提供，外网可用，无需打印机与 Bridge 同网段
+- **拓竹 Bambu Handy**：登录后拿设备列表与状态，X1/H2 走局域网 RTSP 取帧（A1/P1 的 6000 端口私有协议暂不支持）
 - 登录后点「设为 AI 监控源」，画面就接到原来的监控轮询，异常照旧走 PushPlus 推送
+- 「一键发送打印」支持 3mf / gcode（闪铸走预签名上传 + `newJob_cmd`，拓竹走局域网 FTPS + `project_file`）
 
 浏览器放不了 RTSP、也连不了 MQTT，所以需要一个跑在本机的小中转：
 
@@ -107,7 +132,7 @@ python3 bridge/server.py --port 8765     # 需要系统里有 ffmpeg
 # 打开 http://127.0.0.1:8765/  → 「云账号」标签登录
 ```
 
-设备列表、实时状态、控制指令均通过厂家官方客户端使用的云接口完成；画面通过本机已登录的官方客户端画面通道获取。协议细节、接口表与已知边界见 [`docs/云账号对接说明.md`](docs/云账号对接说明.md)。
+协议细节、接口表、实测结论与已知边界见 [`docs/云账号对接说明.md`](docs/云账号对接说明.md)。
 
 ## 📁 项目结构
 
@@ -117,13 +142,9 @@ python3 bridge/server.py --port 8765     # 需要系统里有 ffmpeg
 ├── bridge/
 │   ├── server.py       # 云账号中转服务（HTTP + 会话 + 快照/MJPEG）
 │   ├── ff_cloud.py     # 闪铸 Flash Studio 云客户端（登录 / MQTT / 打印）
-│   ├── bambu_cloud.py  # 拓竹官方云客户端（登录 / MQTT / 状态）
-│   ├── screencap.py    # 官方客户端画面通道（Windows）
+│   ├── bambu_cloud.py  # 拓竹 Bambu Handy 云客户端（登录 / MQTT / RTSP / FTPS）
 │   ├── camera.py       # ffmpeg 抽帧（HLS / RTSP → JPEG / MJPEG）
-│   ├── requirements.txt
-│   ├── Dockerfile      # 容器镜像（多架构，内置 ffmpeg）
-│   ├── docker-compose.yml
-│   └── DOCKER.md       # 🐳 Docker / Linux / 飞牛 NAS 部署文档
+│   └── requirements.txt
 ├── docs/
 │   └── 云账号对接说明.md
 ├── README.md           # 本文件
@@ -138,32 +159,16 @@ python3 bridge/server.py --port 8765     # 需要系统里有 ffmpeg
 - 图片在浏览器内压缩后直接送模型做视觉判断，源图不落盘、不进数据库。
 - 数据库只保存时间、设备标识、品牌、风险分等元数据。
 - `publishableKey` 是无写权限的公开配置，不含私密密钥。模型调用为匿名访问，会消耗**应用所有者**的额度，请勿把链接大范围公开传播。
-- 仓库内所有云服务地址、密钥、设备序列号、账号均为占位符，部署时请填入你自己的配置。
 
 ## 🖥️ Windows 一键版（推荐）：云 + 本机常驻 Bridge
 
-打包好的 exe 双击即用，解决「云页面连不上本机 Bridge」的问题：
+打包好的 `dist/炒面守望者-云连接版.zip` 双击即用，解决「云页面连不上本机 Bridge」的问题：
 
-1. 双击 `炒面守望者Bridge.exe` → 自动启动 Bridge + 建立公网连接（出站连接，无需公网 IP / 改路由器）
-2. exe 自动打开云页面并带 `?reg=<公网地址>`，页面用 SDK 把地址写入云数据库注册表
-3. 之后**任何设备**打开云链接，页面自动从注册表读出地址并连回本机 Bridge——手机 4G / 公司 / 外地都能用
+1. 双击 `炒面守望者Bridge.exe` → 自动启动 Bridge + 建立公网隧道（Windows 自带 ssh 连 localhost.run，出站连接，无需公网 IP/改路由器）
+2. exe 自动打开云页面并带 `?reg=<隧道URL>`，页面用 SDK 把公网地址写入云数据库 `bridge_tunnel` 表
+3. 之后**任何设备**打开云链接，页面自动从注册表读出隧道地址并连回本机 Bridge——手机 4G / 公司 / 外地都能用
 
-前提：跑 exe 的电脑需登录官方客户端并保持可用；黑窗口保持打开即可。
-
-## 🐳 容器版：Docker / Linux / 飞牛 NAS（7×24 常开）
-
-不想开着 Windows 电脑？把 Bridge 跑在 NAS 或服务器上，7×24 无人值守：
-
-```bash
-cd bridge
-mkdir -p data
-docker compose up -d --build
-# 浏览器打开 http://<机器IP>:8765/ → 「云账号」登录闪铸
-```
-
-镜像内置 ffmpeg、支持 amd64/arm64，登录态持久化在 `bridge/data/`。飞牛 NAS 可直接用「Docker → Compose → 新增项目」导入。完整步骤见 **[bridge/DOCKER.md](bridge/DOCKER.md)**。
-
-> 注：容器版走云账号路线，无需打印机开局域网模式；画面取流依赖厂商云/官方客户端画面通道。若你只要局域网直连（8899 协议）的轻量方案，可参考 git 历史里的 `backup-local-bridge` 分支。
+前提：跑 exe 的电脑要与打印机同局域网（取画面仍走 RTSP:322 / 6000 私有协议，云端拿不到）；黑窗口保持打开即可。
 
 ## ⚠️ 适用场景
 
@@ -174,3 +179,9 @@ docker compose up -d --build
 - **WorkBuddy Cloud SDK**（`@tencent-ai/workbuddy-cloud-sdk`，MIT License）：通过 CDN 运行时引入，本仓库不包含其源码，版权归原作者所有。
 - **PushPlus**：仅调用其公开 HTTP API，未复用任何代码。
 - 本项目自身代码为原创，采用 [MIT License](LICENSE)。文中提及的其他开源方案仅作选型建议，未复用其代码。
+
+
+### 双平台实测（2026-12-15）
+
+- 闪铸：海外区账号登录 / 设备 / MQTT 推送 / HLS 取帧全通，Creator 5 真机 640×480 出帧。
+- 拓竹：中国区账号走「验证码登录」→ `iot-service/api/user/bind` 拿到 P1S + A1，云端 MQTT 实时读到 `85% / 576-710 层 / 剩余 31 分钟`；P1/A1 的画面走局域网 6000 端口私有协议（已实现），IP 靠 SSDP 1990/2021 自动发现。
