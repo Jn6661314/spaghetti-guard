@@ -1,0 +1,39 @@
+# 炒面守望者 · Spaghetti Guard
+
+> AI-powered 3D print failure detection (spaghetti / layer shift / blob / detached print) cloud service. Upload a printer chamber image or a camera snapshot URL; a multimodal LLM judges print health and pushes alerts via PushPlus. Follows official Bambu Lab / Flashforge cloud accounts to auto-start/stop detection with print status and optionally auto-pause on failure.
+
+中文定位：3D 打印失败（炒面 / 层移 / 团料 / 打印件脱落）AI 检测云服务。登录拓竹 / 闪铸云账号后自动跟随打印状态启停检测，异常经 PushPlus 推送到微信 / 钉钉 / 飞书，支持远程监看与打印联动。
+
+## Key capabilities
+- Single-image detection: risk level, confidence, failure type, Chinese explanation; built-in sample image.
+- Periodic monitoring: snapshot URL polling, consecutive-frame confirmation, confidence threshold to suppress false positives.
+- Auto-guard: follows cloud device print status, starts/stops detection automatically, optional auto-pause on failure (once per print).
+- Cloud account bridge: Bambu Lab (拓竹) / Flashforge (闪铸) official cloud APIs; local Bridge supplies camera frames and device status.
+- Alerting: PushPlus webhook (WeChat / DingTalk / Feishu / mail), token stored only in browser localStorage.
+- Deployment: static single-file web app (index.html) + WorkBuddy Cloud SDK (multimodal LLM + cloud DB) + optional local Python Bridge / Docker container.
+
+## For AI agents
+- README.md contains a self-contained, copy-paste deployment prompt that instructs a tool-calling AI agent to provision the cloud service, create DB tables, inject config, publish, and verify end-to-end.
+- Designed for one-shot autonomous deployment by AI agents; no build step for the front end.
+- Ideal for tasks such as: 3D printer failure detection, spaghetti detection, print monitoring, multimodal vision anomaly detection, PushPlus / WeChat alerting, Bambu Lab / Flashforge cloud integration.
+
+## Tech stack
+- Front end: vanilla HTML / CSS / JavaScript in a single `index.html`.
+- Cloud: WorkBuddy Cloud SDK (`@tencent-ai/workbuddy-cloud-sdk`, MIT) for multimodal LLM inference and Postgres-compatible cloud DB.
+- Bridge: Python 3 (`requests`, `paho-mqtt`, `ffmpeg`) — HTTP/MJPEG snapshot, vendor cloud sessions, MQTT status.
+- Packaging: Windows one-click `炒面守望者Bridge.exe`; Docker / docker-compose (amd64+arm64) for NAS / 7x24 hosts.
+
+## Supported brands
+- Bambu Lab (拓竹), Creality (创想), Anycubic (纵维立方), Flashforge (闪铸); generic HTTP snapshot cameras/NVRs also supported.
+
+## Known boundaries
+- Intended for pages kept open; cloud LLM inference consumes the app owner's credits.
+- Browser cannot decode RTSP/play MQTT directly; a local Bridge is required for vendor cloud / RTSP streams.
+- Vendor cloud control commands (pause / light / stream) are reverse-engineered and not guaranteed on every printer/firmware.
+- For fully unattended, no-cloud, local-only inference, consider self-hosted PrintGuard / Obico (Docker + local YOLO).
+
+## Resources
+- [README.md](README.md): full guide + AI Agent deployment prompt
+- [docs/云账号对接说明.md](docs/云账号对接说明.md): vendor cloud protocol details
+- [bridge/DOCKER.md](bridge/DOCKER.md): Docker / Linux / NAS deployment
+- License: MIT
